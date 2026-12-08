@@ -1,6 +1,88 @@
 -- ---------- Le socle de la livraison au kilomètre (3.64.0) ----------
 -- Répété dans chaque fichier qui s'en sert : collé seul, il doit se suffire.
 -- Les colonnes de la livraison au kilomètre (3.64.0).
+-- (4.1.0) Empruntées plus bas, recopiées telles quelles.
+create or replace function public.appelant()
+returns text
+language plpgsql stable security definer set search_path = public as $$
+declare
+  h  json;
+  ip text;
+begin
+  h := nullif(current_setting('request.headers', true), '')::json;
+  if h is null then return null; end if;
+  if auth.uid() is not null then return 'c:' || auth.uid()::text; end if;
+  ip := coalesce(nullif(btrim(h ->> 'cf-connecting-ip'), ''),
+                 nullif(btrim(h ->> 'x-real-ip'), ''),
+                 nullif(btrim(split_part(coalesce(h ->> 'x-forwarded-for', ''), ',', 1)), ''));
+  if ip is null then return null; end if;
+  return 'a:' || md5('bizzoo-debit:' || ip);
+exception when others then
+  return null;
+end $$;
+revoke all on function public.appelant() from public, anon, authenticated;
+
+create or replace function public.alerter_securite(
+  le_genre text, la_cle text, le_titre text, le_detail text)
+returns boolean
+language plpgsql security definer set search_path = public as $$
+begin
+  if exists (select 1 from public.alertes_securite a
+              where a.genre = le_genre and a.cle = coalesce(la_cle, '')
+                and a.cree_le > now() - interval '1 hour') then
+    return false;
+  end if;
+  insert into public.alertes_securite (genre, cle, titre, detail)
+  values (le_genre, coalesce(la_cle, ''), left(coalesce(le_titre, ''), 120), left(coalesce(le_detail, ''), 500));
+  perform public.notifier(public.les_superadmins(), 'alerte_securite',
+    left(coalesce(le_titre, ''), 120), left(coalesce(le_detail, ''), 500), '#/securite', null, null, true);
+  return true;
+exception when others then
+  return false;
+end $$;
+revoke all on function public.alerter_securite(text, text, text, text) from public, anon, authenticated;
+
+create or replace function public.trop_de_demandes(l_action text)
+returns boolean
+language plpgsql security definer set search_path = public as $$
+declare
+  -- Des variables simples, pas « %rowtype » : un fichier plus ancien,
+  -- collé seul, doit pouvoir poser cette fonction sans la table.
+  r_maxi int;
+  r_secondes int;
+  r_nom text;
+  qui   text;
+  debut timestamptz;
+  n     int;
+  de    text;
+begin
+  select g.maxi, g.secondes, g.nom into r_maxi, r_secondes, r_nom
+    from public.debit_reglage g where g.action = l_action;
+  if not found then return false; end if;
+  qui := public.appelant();
+  if qui is null then return false; end if;
+  debut := to_timestamp(floor(extract(epoch from clock_timestamp()) / r_secondes) * r_secondes);
+  insert into public.debits as d (action, cle, fenetre, appels)
+  values (l_action, qui, debut, 1)
+  on conflict (action, cle, fenetre) do update set appels = d.appels + 1
+  returning d.appels into n;
+  if n = r_maxi then
+    de := case when left(qui, 2) = 'c:'
+               then coalesce((select 'le compte ' || p.email from public.profils p
+                               where p.id::text = substr(qui, 3) and p.email <> ''), 'un même compte client')
+               else 'une même connexion' end;
+    perform public.alerter_securite('debit', l_action || ':' || qui,
+      'Sécurité : limite de demandes atteinte',
+      r_maxi || ' demandes « ' || coalesce(nullif(r_nom, ''), l_action) || ' » en '
+        || case when r_secondes % 60 = 0 then (r_secondes / 60) || ' min' else r_secondes || ' s' end
+        || ' depuis ' || de || '. Les suivantes sont refusées jusqu''à la fin de cette durée.');
+  end if;
+  return n > r_maxi;
+exception when others then
+  return false;
+end $$;
+revoke all on function public.trop_de_demandes(text) from public, anon, authenticated;
+
 alter table public.produits add column if not exists vehicule text not null default 'moto';
 alter table public.produits drop constraint if exists produits_vehicule;
 alter table public.produits add constraint produits_vehicule check (vehicule in ('moto', 'tricycle'));
@@ -630,6 +712,11 @@ declare
   pourquoi text := left(trim(coalesce(motif, '')), 300);
   e        record;
 begin
+  -- (4.9.0) La limite de demandes (supabase/securite-visiteurs.sql).
+  if public.trop_de_demandes('contester_encaissement') then
+    raise exception 'Trop de demandes en peu de temps. Patientez quelques minutes, puis réessayez.'
+      using errcode = 'P0001';
+  end if;
   if not (public.ma_commande(commande)
           or exists (select 1 from public.commandes c
                       where c.id = commande and not c.compte_supprime
@@ -898,6 +985,11 @@ returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare c public.commandes%rowtype;
 begin
+  -- (4.9.0) La limite de demandes (supabase/securite-visiteurs.sql).
+  if public.trop_de_demandes('suivre_commande') then
+    raise exception 'Trop de demandes en peu de temps. Patientez quelques minutes, puis réessayez.'
+      using errcode = 'P0001';
+  end if;
   select * into c from public.commandes
    where id = cible
      and not compte_supprime

@@ -6815,5 +6815,18 @@
  "Une clé à part, créée dans Google Cloud pour les cartes seulement : « Map Tiles API » activée, et la clé limitée aux sites www.bizzoomarket.com et appassets.androidx.dev. Ce n'est pas la clé du serveur : celle-ci est visible dans le navigateur, c'est normal.": "A separate key, created in Google Cloud for maps only: “Map Tiles API” enabled, and the key restricted to the sites www.bizzoomarket.com and appassets.androidx.dev. This is not the server key: this one is visible in the browser, which is normal.",
  "Vérifier et enregistrer": "Check and save",
  "délai": "timeout",
- "· Données cartographiques © Google": "· Map data © Google"
+ "· Données cartographiques © Google": "· Map data © Google",
+ "— la base est-elle à jour (supabase/securite-visiteurs.sql) ?": "— is the database up to date (supabase/securite-visiteurs.sql)?",
+ "Alertes de sécurité": "Security alerts",
+ "Aucune alerte": "No alerts",
+ "Ce qui sort de l'ordinaire": "Anything out of the ordinary",
+ "Code de connexion": "Sign-in code",
+ "La base vous prévient quand un programme envoie trop de demandes, quand un code de connexion est raté cinq fois, ou quand un compte devient superadministrateur. Aucune adresse de connexion n'est gardée.": "The database warns you when a program sends too many requests, when a sign-in code is entered wrong five times, or when an account becomes super administrator. No connection address is kept.",
+ "Lecture des alertes…": "Loading alerts…",
+ "Rien d'inhabituel n'a été relevé.": "Nothing unusual has been recorded.",
+ "Sécurité": "Security",
+ "Seul le superadministrateur lit les alertes de sécurité.": "Only the super administrator can read security alerts.",
+ "Trop de demandes": "Too many requests",
+ "Trop de demandes depuis une même connexion, code de connexion raté cinq fois, nouveau superadministrateur.": "Too many requests from the same connection, sign-in code entered wrong five times, new super administrator.",
+ "Trop de demandes en peu de temps. Patientez quelques minutes, puis réessayez.": "Too many requests in a short time. Please wait a few minutes, then try again."
 }

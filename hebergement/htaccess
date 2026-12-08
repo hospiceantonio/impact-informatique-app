@@ -63,6 +63,8 @@ ErrorDocument 404 /404.html
   Header always set Referrer-Policy "strict-origin-when-cross-origin"
   # Le site ne se laisse pas encadrer par un autre (hameçonnage).
   Header always set X-Frame-Options "SAMEORIGIN"
+  # (4.9.0) La même défense, dans la forme que lisent les navigateurs récents.
+  Header always set Content-Security-Policy "frame-ancestors 'self'"
   # La position sert (boutiques proches, adresse d'un revendeur) ; la
   # caméra et le micro, jamais.
   Header always set Permissions-Policy "geolocation=(self), camera=(), microphone=()"

@@ -33,6 +33,56 @@
 -- =========================================================
 
 -- (3.63.0) Les règles de « profils » lisent ces colonnes.
+-- (4.1.0) Empruntées plus bas, recopiées telles quelles.
+create or replace function public.notifier(
+  qui uuid[], quoi text, le_titre text, le_corps text,
+  le_lien text, la_commande text, la_boutique text, qui_sonne boolean)
+returns int
+language plpgsql security definer set search_path = public as $$
+declare combien int := 0;
+begin
+  if qui is null or array_length(qui, 1) is null then return 0; end if;
+  insert into public.notifications
+    (destinataire, type, titre, corps, lien, commande_id, boutique_id, sonne)
+  select u, quoi, coalesce(le_titre, ''), coalesce(le_corps, ''),
+         coalesce(le_lien, ''), la_commande, la_boutique, coalesce(qui_sonne, false)
+    from unnest(qui) as u
+   where u is not null
+  on conflict do nothing;
+  get diagnostics combien = row_count;
+  return combien;
+end $$;
+revoke all on function public.notifier(uuid[], text, text, text, text, text, text, boolean)
+  from public, anon, authenticated;
+
+create or replace function public.les_superadmins() returns uuid[]
+language sql stable security definer set search_path = public as $$
+  select coalesce(array_agg(p.id), '{}'::uuid[])
+    from public.profils p
+   where p.actif and p.role = 'superadministrateur';
+$$;
+revoke all on function public.les_superadmins()          from public, anon, authenticated;
+
+create or replace function public.alerter_securite(
+  le_genre text, la_cle text, le_titre text, le_detail text)
+returns boolean
+language plpgsql security definer set search_path = public as $$
+begin
+  if exists (select 1 from public.alertes_securite a
+              where a.genre = le_genre and a.cle = coalesce(la_cle, '')
+                and a.cree_le > now() - interval '1 hour') then
+    return false;
+  end if;
+  insert into public.alertes_securite (genre, cle, titre, detail)
+  values (le_genre, coalesce(la_cle, ''), left(coalesce(le_titre, ''), 120), left(coalesce(le_detail, ''), 500));
+  perform public.notifier(public.les_superadmins(), 'alerte_securite',
+    left(coalesce(le_titre, ''), 120), left(coalesce(le_detail, ''), 500), '#/securite', null, null, true);
+  return true;
+exception when others then
+  return false;
+end $$;
+revoke all on function public.alerter_securite(text, text, text, text) from public, anon, authenticated;
+
 alter table public.profils add column if not exists cree_par uuid;
 alter table public.profils add column if not exists a_valider boolean not null default false;
 
@@ -439,6 +489,15 @@ begin
        set essais = essais + 1,
            etat = case when essais + 1 >= 5 then 'epuise' else etat end
      where id = c.id;
+    -- (4.9.0) Cinq codes faux de suite : quelqu'un a le mot de passe
+    -- de ce compte, mais pas son téléphone. Le superadministrateur
+    -- l'apprend.
+    if c.essais + 1 >= 5 then
+      perform public.alerter_securite('code_faux', qui::text,
+        'Sécurité : code de connexion raté cinq fois',
+        'Le mot de passe du compte ' || coalesce((select nullif(p.email, '') from public.profils p where p.id = qui), 'de l''équipe')
+          || ' a été donné correctement, puis le code reçu par SMS a été raté cinq fois. Si ce n''est pas lui, changez son mot de passe.');
+    end if;
     return jsonb_build_object('ok', false, 'raison', 'code_faux',
       'restants', greatest(0, 4 - c.essais));
   end if;

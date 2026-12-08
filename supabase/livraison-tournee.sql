@@ -13,6 +13,117 @@
 -- À coller dans Supabase → SQL Editor → New query → Run. Relançable.
 -- =========================================================
 
+-- (4.1.0) Empruntées plus bas, recopiées telles quelles.
+create or replace function public.notifier(
+  qui uuid[], quoi text, le_titre text, le_corps text,
+  le_lien text, la_commande text, la_boutique text, qui_sonne boolean)
+returns int
+language plpgsql security definer set search_path = public as $$
+declare combien int := 0;
+begin
+  if qui is null or array_length(qui, 1) is null then return 0; end if;
+  insert into public.notifications
+    (destinataire, type, titre, corps, lien, commande_id, boutique_id, sonne)
+  select u, quoi, coalesce(le_titre, ''), coalesce(le_corps, ''),
+         coalesce(le_lien, ''), la_commande, la_boutique, coalesce(qui_sonne, false)
+    from unnest(qui) as u
+   where u is not null
+  on conflict do nothing;
+  get diagnostics combien = row_count;
+  return combien;
+end $$;
+revoke all on function public.notifier(uuid[], text, text, text, text, text, text, boolean)
+  from public, anon, authenticated;
+
+create or replace function public.les_superadmins() returns uuid[]
+language sql stable security definer set search_path = public as $$
+  select coalesce(array_agg(p.id), '{}'::uuid[])
+    from public.profils p
+   where p.actif and p.role = 'superadministrateur';
+$$;
+revoke all on function public.les_superadmins()          from public, anon, authenticated;
+
+create or replace function public.appelant()
+returns text
+language plpgsql stable security definer set search_path = public as $$
+declare
+  h  json;
+  ip text;
+begin
+  h := nullif(current_setting('request.headers', true), '')::json;
+  if h is null then return null; end if;
+  if auth.uid() is not null then return 'c:' || auth.uid()::text; end if;
+  ip := coalesce(nullif(btrim(h ->> 'cf-connecting-ip'), ''),
+                 nullif(btrim(h ->> 'x-real-ip'), ''),
+                 nullif(btrim(split_part(coalesce(h ->> 'x-forwarded-for', ''), ',', 1)), ''));
+  if ip is null then return null; end if;
+  return 'a:' || md5('bizzoo-debit:' || ip);
+exception when others then
+  return null;
+end $$;
+revoke all on function public.appelant() from public, anon, authenticated;
+
+create or replace function public.alerter_securite(
+  le_genre text, la_cle text, le_titre text, le_detail text)
+returns boolean
+language plpgsql security definer set search_path = public as $$
+begin
+  if exists (select 1 from public.alertes_securite a
+              where a.genre = le_genre and a.cle = coalesce(la_cle, '')
+                and a.cree_le > now() - interval '1 hour') then
+    return false;
+  end if;
+  insert into public.alertes_securite (genre, cle, titre, detail)
+  values (le_genre, coalesce(la_cle, ''), left(coalesce(le_titre, ''), 120), left(coalesce(le_detail, ''), 500));
+  perform public.notifier(public.les_superadmins(), 'alerte_securite',
+    left(coalesce(le_titre, ''), 120), left(coalesce(le_detail, ''), 500), '#/securite', null, null, true);
+  return true;
+exception when others then
+  return false;
+end $$;
+revoke all on function public.alerter_securite(text, text, text, text) from public, anon, authenticated;
+
+create or replace function public.trop_de_demandes(l_action text)
+returns boolean
+language plpgsql security definer set search_path = public as $$
+declare
+  -- Des variables simples, pas « %rowtype » : un fichier plus ancien,
+  -- collé seul, doit pouvoir poser cette fonction sans la table.
+  r_maxi int;
+  r_secondes int;
+  r_nom text;
+  qui   text;
+  debut timestamptz;
+  n     int;
+  de    text;
+begin
+  select g.maxi, g.secondes, g.nom into r_maxi, r_secondes, r_nom
+    from public.debit_reglage g where g.action = l_action;
+  if not found then return false; end if;
+  qui := public.appelant();
+  if qui is null then return false; end if;
+  debut := to_timestamp(floor(extract(epoch from clock_timestamp()) / r_secondes) * r_secondes);
+  insert into public.debits as d (action, cle, fenetre, appels)
+  values (l_action, qui, debut, 1)
+  on conflict (action, cle, fenetre) do update set appels = d.appels + 1
+  returning d.appels into n;
+  if n = r_maxi then
+    de := case when left(qui, 2) = 'c:'
+               then coalesce((select 'le compte ' || p.email from public.profils p
+                               where p.id::text = substr(qui, 3) and p.email <> ''), 'un même compte client')
+               else 'une même connexion' end;
+    perform public.alerter_securite('debit', l_action || ':' || qui,
+      'Sécurité : limite de demandes atteinte',
+      r_maxi || ' demandes « ' || coalesce(nullif(r_nom, ''), l_action) || ' » en '
+        || case when r_secondes % 60 = 0 then (r_secondes / 60) || ' min' else r_secondes || ' s' end
+        || ' depuis ' || de || '. Les suivantes sont refusées jusqu''à la fin de cette durée.');
+  end if;
+  return n > r_maxi;
+exception when others then
+  return false;
+end $$;
+revoke all on function public.trop_de_demandes(text) from public, anon, authenticated;
+
 alter table public.paiement add column if not exists livraison_supplement_boutique int not null default 200;
 alter table public.paiement drop constraint if exists paiement_supplement_borne;
 alter table public.paiement add constraint paiement_supplement_borne
@@ -953,6 +1064,11 @@ declare
                           then nullif(current_setting('bizzoo.frais_saisis', true), '')::bigint end;
   vehic    text;
 begin
+  -- (4.9.0) La limite de demandes (supabase/securite-visiteurs.sql).
+  if public.trop_de_demandes('creer_commande') then
+    raise exception 'Trop de demandes en peu de temps. Patientez quelques minutes, puis réessayez.'
+      using errcode = 'P0001';
+  end if;
   -- Des frais saisis valent une livraison « au kilomètre » sans kilomètre :
   -- un seul frais pour la commande, un seul livreur, payé en ligne — et le
   -- livreur en touche sa part comme d'habitude.

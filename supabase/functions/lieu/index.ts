@@ -43,8 +43,11 @@ const BENIN = { latMin: 6.0, latMax: 12.6, lngMin: 0.6, lngMax: 4.0 };
    dans la Donga) : gauche, haut, droite, bas. */
 const PREFERE = "1.85,6.75,2.75,6.25";
 
+import { sousOrigine } from "../_partage/origines.ts";
+
 const CORS = {
-  "Access-Control-Allow-Origin": "*",
+  // (4.9.0) L'origine est posée appel par appel (_partage/origines.ts) :
+  // la page de BIZZOO reçoit la sienne, une autre est refusée.
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
@@ -182,7 +185,7 @@ export async function source(chemin: string, demander = base, attente = ATTENTE_
   throw new Error("source : pas de réponse en " + Math.round(attente / 1000) + " s");
 }
 
-Deno.serve(async (requete) => {
+Deno.serve(sousOrigine(async (requete) => {
   if (requete.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (requete.method !== "POST") return json({ erreur: "Méthode non permise" }, 405);
   if (!BASE || !SERVICE) return json({ erreur: "Fonction mal réglée." }, 500);
@@ -249,4 +252,4 @@ Deno.serve(async (requete) => {
                                       : { nom: null, message: "Nom indisponible." });
   }
   return json({ erreur: "action inconnue" }, 400);
-});
+}));

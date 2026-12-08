@@ -1304,6 +1304,11 @@ const Store = (() => {
   async function statistiquesVisiteurs({ depuis, jusqu }) {
     return (await Supabase.rpcLecture("statistiques_visiteurs", { depuis: depuis || null, jusqu: jusqu || null })) || {};
   }
+  /** (4.9.0) Les alertes de sécurité, au superadministrateur. */
+  async function alertesSecurite() {
+    const l = await Supabase.rpcLecture("alertes_securite_recentes", {});
+    return Array.isArray(l) ? l : [];
+  }
   async function historiqueParts() {
     const l = await Supabase.rpcLecture("parts_vendeurs_historique_liste", {});
     return (Array.isArray(l) ? l : []).map((h) => ({
@@ -4404,7 +4409,7 @@ const Store = (() => {
     statistiquesVentes,
     statistiquesBoutique,
     ETATS_LIGNE, SUITE_LIGNE, devisFaireLivrer, faireLivrer, lirePaiement, majPaiement, majMomopay, majLivraisonKm, connaitVehicule, connaitAccompagnements, soldeLivreur, reglerReceptionLivreur, demanderReversementLivreur, reversementsLivreurs, deciderReversementLivreur, lireRegles, majRegles,
-    statistiquesVisiteurs, lireCleCartes, reglerCleCartes, listerVendeurs, lieuVendeur, enregistrerLieuVendeur, lieuxVendeurs, espaceVendeur, produitDisponible, modifierMonNom, reglerReceptionVendeur, demanderReversementVendeur, reversementsVendeurs,
+    statistiquesVisiteurs, alertesSecurite, lireCleCartes, reglerCleCartes, listerVendeurs, lieuVendeur, enregistrerLieuVendeur, lieuxVendeurs, espaceVendeur, produitDisponible, modifierMonNom, reglerReceptionVendeur, demanderReversementVendeur, reversementsVendeurs,
     deciderReversementVendeur, ventesVendeurs, historiqueParts, connaitVendeurs,
     dernierEnvoiValidation, CHAMPS_A_VALIDER, NOM_DU_CHAMP,
     listerEnAvant, basculerEnAvant, deplacerEnAvant, majDisponibilite, statut, STATUTS, STOCK_BAS,

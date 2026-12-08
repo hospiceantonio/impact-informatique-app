@@ -145,7 +145,7 @@ async function appeler(porte, corps, jeton) {
   return { statut: r.status, donnees, texte };
 }
 
-const { mkdtempSync, copyFileSync } = await import("node:fs");
+const { mkdtempSync, copyFileSync, mkdirSync } = await import("node:fs");
 const { tmpdir } = await import("node:os");
 const { join } = await import("node:path");
 const { pathToFileURL } = await import("node:url");
@@ -255,8 +255,13 @@ verifie(journal.some((l) => l.includes("rh-reversement → envoi")), "le journal
 verifie(!monde.resultats.some((x) => JSON.stringify(x).includes("fp_")), "ni dans ce que la base garde");
 
 titre("Un réseau fermé ne part pas");
+/* (4.9.0) La fonction importe « ../_partage/origines.ts » : la copie
+   garde la même forme. */
 const dossier = mkdtempSync(join(tmpdir(), "rh-reversement-"));
-const copie = join(dossier, "index.ts");
+mkdirSync(join(dossier, "f"));
+mkdirSync(join(dossier, "_partage"));
+copyFileSync(new URL("../_partage/origines.ts", import.meta.url), join(dossier, "_partage", "origines.ts"));
+const copie = join(dossier, "f", "index.ts");
 copyFileSync(new URL("../rh-reversement/index.ts", import.meta.url), copie);
 SECRETS.RH_REVERSEMENT_RESEAUX = "moov";
 await import(pathToFileURL(copie).href);

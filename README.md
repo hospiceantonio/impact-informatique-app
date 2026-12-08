@@ -8468,3 +8468,71 @@ vitrine, à la demande de l'enseigne — pas dans l'application installée,
 ni dans l'administration. Le clic droit reste dans les champs de saisie.
 Ce n'est pas une sécurité : le code d'une page reste lisible par d'autres
 chemins, et rien de secret n'y figure. Banc : `banc-mise-en-ligne`.
+
+## Sécurité : la page fermée, le visiteur sans écriture, les origines, les limites, les alertes (4.9.0)
+
+Cinq corrections tirées de l'audit de sécurité du 08/12/2026 (points 3 à 7).
+
+**La page n'exécute que les programmes de BIZZOO** (point 3). Les quatre
+pages — vitrine, boutique, administration, personnel — portent une règle
+(`Content-Security-Policy`, dans une balise `<meta>` pour qu'elle vaille
+aussi dans l'application Android et l'iPhone) : les programmes viennent de
+BIZZOO, du pixel Meta (`connect.facebook.net`) et de KkiaPay
+(`cdn.kkiapay.me`), de nulle part ailleurs, et **aucun programme écrit
+dans la page** ne s'exécute. Un texte piégé qui parviendrait à s'afficher
+reste donc inerte. Pour cela : les programmes écrits dans les pages sont
+passés dans des fichiers (`vitrine/aiguillage.js`, `vitrine/sans-source.js`,
+`client/js/sans-source.js`) et les cinq `onclick="location.reload()"` sont
+devenus une marque `data-recharger` écoutée par `app.js`. **Ne jamais
+remettre un `<script>` sans `src` ni un `onclick=` dans une balise : il ne
+s'exécuterait pas.** Un nouveau site tiers (programme) s'ajoute à
+`script-src` dans les quatre pages. Le fichier `.htaccess` ajoute
+`frame-ancestors 'self'`. Banc : `tools/banc-page-fermee.mjs`.
+
+**Un visiteur lit, il n'écrit pas** (point 4). Supabase donne tous les
+droits au rôle `anon` ; seules les règles des tables l'arrêtaient. Le
+droit d'écrire lui est retiré sur toutes les tables de `public`, et sur
+celles à venir (`alter default privileges`). La lecture et les droits des
+comptes connectés ne changent pas ; aucune fonction n'est retirée.
+
+**Les fonctions du serveur ne répondent qu'aux pages de BIZZOO** (point 5).
+`supabase/functions/_partage/origines.ts` enveloppe les neuf fonctions
+appelées par un navigateur : l'origine admise reçoit la sienne (plus
+jamais `*`), une autre est refusée (403) avant tout travail. Admises :
+`https://www.bizzoomarket.com`, `https://bizzoomarket.com`,
+`https://appassets.androidx.dev` (Android), `https://hospiceantonio.github.io`
+(copie de secours), `null` (iPhone, pages lues dans ses fichiers),
+`http://localhost` et `http://127.0.0.1` (développement). Une adresse de
+plus : secret `ORIGINES_ADMISES`. Les appels sans origine (la base,
+FeexPay, les tâches) passent comme avant. Banc : `tools/eprouver-origines.sh`.
+
+**Les demandes sont limitées** (point 6). `trop_de_demandes(action)` compte
+les appels par compte, sinon par connexion (empreinte de l'adresse —
+l'adresse elle-même n'est écrite nulle part), sur une durée. Réglages dans
+`debit_reglage` : commande 60 / 10 min, code de réduction 60 / 10 min,
+suivi 600 / 10 min, signalement de paiement 60 / 10 min, contestation
+20 / 10 min, mesure de fréquentation 1 500 / 5 min. Au-delà : « Trop de
+demandes en peu de temps » (la mesure de fréquentation, elle, s'ignore
+sans erreur). Larges exprès : au Bénin, beaucoup de téléphones sortent
+par la même adresse de leur opérateur. Hors de l'API, rien n'est limité ;
+en cas de panne du compteur, on laisse passer. `verifier_code` n'est plus
+`stable` (elle compte). Les positions des livreurs ne sont pas limitées :
+elles sont gardées par leur jeton.
+
+**Le superadministrateur est alerté** (point 7). `alertes_securite` +
+notification « Sécurité : … » (lien `#/securite`) : limite de demandes
+atteinte (à la dernière demande permise — un refus annulerait
+l'écriture), code de connexion raté cinq fois, nouveau
+superadministrateur (avec le nom de celui qui l'a décidé). Une même
+alerte ne se répète pas dans l'heure. BIZZOO Admin → Statistiques →
+« Alertes de sécurité » (`admin/js/vues/securite.js`). Ménage chaque nuit
+(`securite-menage`) : compteurs d'un jour, alertes d'un an.
+
+- **Base** : `supabase/securite-visiteurs.sql`. Essais :
+  `supabase/tests/99z…z-securite-visiteurs.sql`.
+- **Fonctions à redéployer** : annoncer-live, code-connexion,
+  distance-route, feexpay, lieu, rh-messagerie, rh-mot-de-passe,
+  rh-reversement, tester-sms (toutes avec `_partage/origines.ts`).
+- **Bancs** : `tools/banc-page-fermee.mjs`, `tools/banc-alertes-securite.mjs`.
+- **Non faits ici** (audit, points 1, 2 et 8) : clé de signature de test
+  publique, longueur des mots de passe, ancienne clé Google.

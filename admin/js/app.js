@@ -122,6 +122,8 @@
     { motif: /^\/statistiques$/, vue: (v) => VueStatistiques.afficher(v), horsEnseigne: true },
     /* (4.6.0) Les visiteurs de la boutique : des totaux, au superadministrateur. */
     { motif: /^\/visiteurs$/, vue: (v) => VueVisiteurs.afficher(v), super: true },
+    /* (4.9.0) Les alertes de sécurité : au superadministrateur. */
+    { motif: /^\/securite$/, vue: (v) => VueSecurite.afficher(v), super: true },
     { motif: /^\/historique$/, vue: (v) => VueHistorique.afficher(v), admin: true,
       horsEnseigne: true },
     /* (3.63.0) L'administrateur de BIZZOO y crée des modérateurs, que le
@@ -407,7 +409,7 @@
         '<div class="carte"><div class="carte-titre">Un problème est survenu</div>' +
         '<p style="margin:0 0 12px;font-size:13.5px;color:var(--encre-douce)">' +
         Utils.echapper(err && err.message ? err.message : "Erreur inattendue.") + "</p>" +
-        '<button type="button" class="btn btn-clair" onclick="location.reload()">Recharger l\'application</button></div>';
+        '<button type="button" class="btn btn-clair" data-recharger>Recharger l\'application</button></div>';
     }
     vue.scrollTop = 0;
     const memorisee = retourEnArriere ? positions.get(ecran) : 0;
@@ -492,7 +494,7 @@
         '<div class="carte"><div class="carte-titre">Base injoignable</div>' +
         '<p style="margin:0 0 12px;font-size:13.5px;color:var(--encre-douce)">' +
         Utils.echapper(err.message || "Impossible d'ouvrir la base en ligne.") + "</p>" +
-        '<button type="button" class="btn" onclick="location.reload()">Réessayer</button></div>';
+        '<button type="button" class="btn" data-recharger>Réessayer</button></div>';
       return;
     }
     adapterAuRole();
@@ -574,7 +576,7 @@
         "doit lui confier une boutique (Comptes → crayon → Boutique confiée), ou choisir " +
         "« BIZZOO — toutes les boutiques » pour en faire un compte de BIZZOO.</p>" +
       '<div class="btn-rangee">' +
-        '<button type="button" class="btn" onclick="location.reload()">Réessayer</button>' +
+        '<button type="button" class="btn" data-recharger>Réessayer</button>' +
         '<button type="button" class="btn btn-clair" id="attente-deconnexion">Se déconnecter</button>' +
       "</div></div>";
     UI.$("#attente-deconnexion").onclick = async () => {
@@ -633,3 +635,10 @@
 
   demarrer();
 })();
+
+/* (4.9.0) « Recharger », « Réessayer » : la page n'accepte plus de
+   programme écrit dans une balise. Le bouton porte une marque, et c'est
+   ici qu'on l'écoute. */
+document.addEventListener("click", (e) => {
+  if (e.target && e.target.closest && e.target.closest("[data-recharger]")) location.reload();
+});

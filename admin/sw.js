@@ -4,7 +4,7 @@
    vivent dans la base en ligne (jamais mises en cache).
    Incrémenter VERSION à chaque mise à jour des fichiers.
    ========================================================= */
-const VERSION = "impact-admin-v158";
+const VERSION = "impact-admin-v159";
 
 const FICHIERS = [
   "./",
@@ -63,6 +63,7 @@ const FICHIERS = [
   "./js/vues/soldes.js",
   "./js/vues/vendeurs.js",
   "./js/vues/visiteurs.js",
+  "./js/vues/securite.js",
   "./js/vues/codes.js",
   "./js/vues/livraisons.js",
   "./js/vues/avis.js",

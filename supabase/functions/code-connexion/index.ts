@@ -46,12 +46,14 @@
 
 import { envoyerSms } from "../_partage/sms.ts";
 
+import { sousOrigine } from "../_partage/origines.ts";
 const BASE = Deno.env.get("SUPABASE_URL") ?? "";
 const ANON = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
 const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 
 const CORS = {
-  "Access-Control-Allow-Origin": "*",
+  // (4.9.0) L'origine est posée appel par appel (_partage/origines.ts) :
+  // la page de BIZZOO reçoit la sienne, une autre est refusée.
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
@@ -147,7 +149,7 @@ const REFUS: Record<string, [number, string]> = {
   requete: [400, "Demande de code invalide."],
 };
 
-Deno.serve(async (requete) => {
+Deno.serve(sousOrigine(async (requete) => {
   /* Le back-office tourne dans un navigateur : sans réponse au contrôle
      préalable, il ne verrait qu'une erreur réseau muette. */
   if (requete.method === "OPTIONS") return new Response("ok", { headers: CORS });
@@ -211,4 +213,4 @@ Deno.serve(async (requete) => {
      pourraient ouvrir une session, ou se constituer un annuaire. */
   console.log("code-connexion : code envoyé au …" + numero.slice(-4));
   return json({ ok: true, fin_numero: numero.slice(-2) });
-});
+}));

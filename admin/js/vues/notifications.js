@@ -18,6 +18,8 @@ const VueNotifications = (() => {
   const e = Utils.echapper;
 
   const FAMILLES = {
+    /* (4.9.0) Ce que la base relève d'inhabituel. */
+    alerte_securite:       { nom: "Sécurité",           icone: "bouclier" },
     commande_payee:        { nom: "Commandes payées",   icone: "chariot" },
     commande_preparee:     { nom: "Colis prêts",        icone: "boite" },
     commande_en_livraison: { nom: "En livraison",       icone: "voiture" },

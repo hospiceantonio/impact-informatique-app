@@ -2,6 +2,12 @@
 <html lang="fr">
 <head>
 <meta charset="UTF-8">
+<!-- (4.9.0) CE QUE LA PAGE A LE DROIT DE CHARGER. Les programmes : ceux
+     de BIZZOO, le pixel de Meta et la page de paiement de KkiaPay — rien
+     d'autre, et aucun programme écrit dans la page elle-même. Un texte
+     piégé qui parviendrait à s'afficher ne s'exécute donc pas.
+     Éprouvé par tools/banc-page-fermee.mjs. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://connect.facebook.net https://cdn.kkiapay.me; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https: wss:; frame-src https:; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self' https://www.facebook.com">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>BIZZOO Personnel</title>
 <meta name="description" content="L'espace interne des employés de BIZZOO : mails, messages, missions, rapports, dépenses et paie.">

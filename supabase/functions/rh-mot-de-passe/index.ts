@@ -24,8 +24,11 @@ const BASE = Deno.env.get("SUPABASE_URL") ?? "";
 const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 const ANON = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
 
+import { sousOrigine } from "../_partage/origines.ts";
+
 const CORS = {
-  "Access-Control-Allow-Origin": "*",
+  // (4.9.0) L'origine est posée appel par appel (_partage/origines.ts) :
+  // la page de BIZZOO reçoit la sienne, une autre est refusée.
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
@@ -52,7 +55,7 @@ async function rpc(nom: string, parametres: Record<string, unknown>, jeton?: str
   try { return JSON.parse(texte); } catch (_) { return null; }
 }
 
-Deno.serve(async (requete: Request): Promise<Response> => {
+Deno.serve(sousOrigine(async (requete: Request): Promise<Response> => {
   if (requete.method === "OPTIONS") return new Response(null, { headers: CORS });
   if (requete.method !== "POST") return repondre({ erreur: "POST seulement" }, 405);
   if (!BASE || !SERVICE || !ANON) return repondre({ erreur: "fonction mal configurée" }, 500);
@@ -99,4 +102,4 @@ Deno.serve(async (requete: Request): Promise<Response> => {
     return repondre({ erreur: "Le mot de passe est changé, mais la suite a échoué : réessayez." }, 500);
   }
   return repondre({ ok: true });
-});
+}));
