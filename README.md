@@ -8583,5 +8583,13 @@ téléphones. Tant que le zip n'est pas déposé, rien ne change pour eux.
   (`preparer-assets.js`) et dans le site (`tools/assembler-site.sh`).
 - Banc : `tools/eprouver-ecrans.sh` (faux site sur l'ordinateur).
 - Les applications 4.9.0 et plus anciennes n'ont pas ce mécanisme : il
-  leur faut installer la 4.10.0 une fois. L'iPhone n'est pas concerné
-  (pas encore fait).
+  leur faut installer la 4.10.0 une fois.
+- **L'iPhone aussi** : `ios/Sources/Ecrans.swift` est le jumeau
+  d'`Ecrans.java` (mêmes règles, même `maj.txt`). Les écrans rangés vont
+  dans « Application Support/ecrans » ; les pages restent lues en
+  fichiers, donc la session et le panier restent. Le numéro de
+  l'application est celui de la liste qu'elle embarque
+  (`tools/preparer-ios.py` l'écrit). `.github/workflows/ios.yml` compile
+  les deux applications et éprouve la logique sur une machine Apple
+  (`ios/essais/main.swift`) ; il ne signe ni ne publie rien — la
+  construction pour l'App Store reste à faire sur le Mac de l'équipe.
