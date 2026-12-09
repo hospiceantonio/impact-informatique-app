@@ -633,11 +633,12 @@
     }
   }
 
-  /* (4.10.0) L'application Android reçoit ses écrans du site, sans
+  /* (4.10.0) L'application Android ou iPhone reçoit ses écrans du site, sans
      réinstallation. Ce signe lui dit que ceux-ci démarrent : sans lui
      trois ouvertures de suite, elle revient aux écrans qu'elle embarque. */
   try {
     if (window.AndroidPont && typeof AndroidPont.ecransVivants === "function") AndroidPont.ecransVivants();
+    else if (window.BizzooIOS && typeof BizzooIOS.ecransVivants === "function") BizzooIOS.ecransVivants();
   } catch (_) { /* une application plus ancienne : rien à lui dire */ }
 
   demarrer();

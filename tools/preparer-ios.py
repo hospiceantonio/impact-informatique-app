@@ -9,5 +9,8 @@ for variant in ("client", "admin"):
     target = root / "ios/Generated" / variant
     if target.exists():
         shutil.rmtree(target)
-    shutil.copytree(root / variant, target, ignore=shutil.ignore_patterns("*.ps1"))
+    shutil.copytree(root / variant, target, ignore=shutil.ignore_patterns("*.ps1", "maj.txt"))
+    # (4.10.0) La liste des écrans embarqués : l'application y lit son
+    # numéro, et ne télécharge du site que ce qui a changé depuis.
+    subprocess.run(["node", "android/liste-ecrans.js", str(target)], cwd=root, check=True)
 subprocess.run(["xcodegen", "generate", "--spec", "ios/project.yml"], cwd=root, check=True)
