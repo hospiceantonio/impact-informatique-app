@@ -8536,3 +8536,52 @@ alerte ne se répète pas dans l'heure. BIZZOO Admin → Statistiques →
 - **Bancs** : `tools/banc-page-fermee.mjs`, `tools/banc-alertes-securite.mjs`.
 - **Non faits ici** (audit, points 1, 2 et 8) : clé de signature de test
   publique, longueur des mots de passe, ancienne clé Google.
+
+## L'application Android reçoit ses écrans du site, sans réinstallation (4.10.0)
+
+Jusqu'ici, les écrans (HTML, JavaScript, images) étaient enfermés dans
+l'APK : chaque correction demandait à chacun d'installer une nouvelle
+application. Le site, lui, était à jour dès la livraison. Désormais
+l'application va chercher ses écrans sur le site.
+
+**Comment.** À chaque ouverture (et toutes les six heures, application
+fermée, par WorkManager), l'application lit
+`https://www.bizzoomarket.com/client/maj.txt` (ou `/admin/maj.txt`) : le
+numéro de la livraison et, fichier par fichier, une empreinte sha-256.
+S'il y a plus récent que ce qu'elle a, elle télécharge **seulement les
+fichiers qui ont changé**, vérifie chaque empreinte, range le tout dans
+ses fichiers privés (`files/ecrans/v<numéro>`), et s'en sert **à
+l'ouverture suivante** — ou au retour après une demi-heure d'absence.
+L'adresse des pages reste `https://appassets.androidx.dev` : personne
+n'est déconnecté, le panier reste, et l'application s'ouvre toujours sans
+réseau.
+
+**Ce qui protège.** HTTPS vers le site seulement, sans redirection ; un
+seul fichier dont l'empreinte ne correspond pas, et rien n'est gardé ;
+les écrans neufs se posent d'un geste (jamais un mélange) ; des écrans
+qui ne démarrent pas trois ouvertures de suite sont écartés (la page fait
+signe par `AndroidPont.ecransVivants()`), et l'application revient à ceux
+qu'elle embarque ; après une vraie mise à jour de l'application, ce sont
+ses écrans embarqués qui valent.
+
+**Ce qui demande toujours une vraie mise à jour** : tout ce qui est écrit
+en Java — notifications, position du livreur en arrière-plan, un nouveau
+pont `AndroidPont`, une permission. Dans ce cas, **relever
+`android/coquille-min.txt`** au numéro de la livraison : les applications
+plus anciennes gardent leurs écrans au lieu d'en recevoir qu'elles ne
+savent pas servir.
+
+**Pour que ça marche à chaque livraison** : le `versionCode` de
+`android/app/build.gradle` monte (c'est le numéro de la liste), et **le
+zip du site est déposé sur l'hébergement** — c'est lui que lisent les
+téléphones. Tant que le zip n'est pas déposé, rien ne change pour eux.
+
+- `android/…/Ecrans.java` (la logique, sans rien d'Android),
+  `MiseAJourEcrans.java` (WorkManager), `MainActivity.java` (sert le
+  dossier rangé à la place des assets).
+- `android/liste-ecrans.js` écrit `maj.txt` : dans les assets
+  (`preparer-assets.js`) et dans le site (`tools/assembler-site.sh`).
+- Banc : `tools/eprouver-ecrans.sh` (faux site sur l'ordinateur).
+- Les applications 4.9.0 et plus anciennes n'ont pas ce mécanisme : il
+  leur faut installer la 4.10.0 une fois. L'iPhone n'est pas concerné
+  (pas encore fait).

@@ -1,0 +1,8 @@
+# La plus ancienne application Android (son « versionCode ») capable de
+# faire tourner les écrans d'aujourd'hui. Voir android/liste-ecrans.js.
+#
+# À RELEVER au numéro de la livraison quand les écrans ont besoin d'une
+# nouveauté de l'application elle-même (un nouveau pont « AndroidPont »,
+# une permission, un service). Sinon, ne pas y toucher : c'est ce qui
+# permet aux applications déjà installées de recevoir les écrans neufs.
+143

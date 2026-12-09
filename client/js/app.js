@@ -653,6 +653,13 @@ const App = { evenementInstallation: null };
     }
   }
 
+  /* (4.10.0) L'application Android reçoit ses écrans du site, sans
+     réinstallation. Ce signe lui dit que ceux-ci démarrent : sans lui
+     trois ouvertures de suite, elle revient aux écrans qu'elle embarque. */
+  try {
+    if (window.AndroidPont && typeof AndroidPont.ecransVivants === "function") AndroidPont.ecransVivants();
+  } catch (_) { /* une application plus ancienne : rien à lui dire */ }
+
   demarrer();
 })();
 

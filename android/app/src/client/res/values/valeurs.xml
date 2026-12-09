@@ -11,4 +11,7 @@
     <bool name="push_client">true</bool>
     <!-- Le suivi de position des livreurs : BIZZOO Admin seulement. -->
     <bool name="suivi_position">false</bool>
+    <!-- (4.10.0) Où l'application va voir s'il existe des écrans plus
+         récents que les siens (Ecrans.java). Finit par « / ». -->
+    <string name="ecrans_adresse" translatable="false">https://www.bizzoomarket.com/client/</string>
 </resources>
