@@ -15,6 +15,7 @@ on:
       - "tools/eprouver-reversement.sh"
       - "tools/eprouver-live.sh"
       - "tools/eprouver-rh-push.sh"
+      - "tools/eprouver-reveil.sh"
       - ".github/workflows/paiement.yml"
   pull_request:
     paths:
@@ -43,6 +44,11 @@ jobs:
       # le gestionnaire, et rien ne s'écrit « payé » sans leur API de statut.
       - name: Forcer les portes du reversement des salaires
         run: bash tools/eprouver-reversement.sh
+
+      # (4.11.0) Le réveil du suivi de position : la base seule dit qui
+      # réveiller, et le message ne s'affiche pas.
+      - name: Éprouver le réveil du suivi des livreurs
+        run: bash tools/eprouver-reveil.sh
 
       # Deux portes ici, et aucune ne se voit à la relecture : la
       # passerelle répond « 200 » en portant l'échec dans le corps, et le

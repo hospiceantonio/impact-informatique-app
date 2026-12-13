@@ -8628,7 +8628,8 @@ parties vers personne. Il fallait appeler les livreurs pour savoir où ils
    serveur (`ServiceNotifications`).
 2. **Le serveur réveille le suivi qui se tait** : toutes les 2 minutes
    (`suivi-reveil`, pg_cron), `reveiller_suivis()` appelle la fonction
-   `envoyer-push` avec `{"reveil": true}` ; celle-ci demande à la base
+   `reveiller-suivi` (à part de `envoyer-push`, exprès : une panne ici ne
+   touche pas aux alertes de course) ; celle-ci demande à la base
    (`suivis_a_reveiller()`, clé de service) quels téléphones réveiller —
    8 minutes au moins entre deux réveils, une heure si le livreur est muet
    depuis plus de six heures — et leur envoie un message Firebase de
@@ -8664,10 +8665,9 @@ application fermée : l'écran le dit.
 
 - **Base** : `supabase/suivi-fiable.sql`. Essais :
   `supabase/tests/99z…z-suivi-fiable.sql`.
-- **Fonction à redéployer** : `envoyer-push` (avec `_partage/fcm.ts`,
-  `webpush.ts`, `langue.ts`, `traductions-en.ts`).
+- **Fonction à déployer** : `reveiller-suivi` (avec `_partage/fcm.ts`),
+  sans vérification de jeton — rien ne vient de l'appel.
 - **Application** : il faut installer BIZZOO Admin 4.11.0 une fois
   (`android/coquille-min.txt` passe à 144 : les écrans d'aujourd'hui
   attendent ce pont).
-- **Bancs** : `tools/banc-telephone-livreur.mjs`, `tools/eprouver-push.sh`
-  (section 6).
+- **Bancs** : `tools/banc-telephone-livreur.mjs`, `tools/eprouver-reveil.sh`.

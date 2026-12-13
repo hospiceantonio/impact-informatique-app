@@ -26804,7 +26804,7 @@ grant execute on function public.rh_telephones_livreurs() to authenticated;
 -- Android arrête le service de position (application balayée, économie de
 -- batterie) : le livreur reste « disponible », mais plus rien n'arrive.
 -- Toutes les deux minutes, la base cherche les livreurs disponibles (ou en
--- course) dont la position se tait, et demande à la fonction « envoyer-push »
+-- course) dont la position se tait, et demande à la fonction « reveiller-suivi »
 -- de leur envoyer un signal SILENCIEUX : l'application, réveillée, relance
 -- son suivi. Rien ne s'affiche sur le téléphone.
 alter table public.suivis_livreurs add column if not exists reveille_le timestamptz;
@@ -26846,14 +26846,17 @@ end $$;
 revoke all on function public.suivis_a_reveiller() from public, anon, authenticated;
 
 -- L'horloge : s'il y a quelqu'un à réveiller, une demande à la fonction
--- d'envoi (la même adresse que les notifications). Jamais bloquant.
+-- « reveiller-suivi » — à part de celle des notifications, pour qu'une
+-- panne ici ne touche jamais aux alertes de course. Son adresse se déduit
+-- de celle des notifications (push_reglage). Jamais bloquant.
 create or replace function public.reveiller_suivis() returns boolean
 language plpgsql security definer set search_path = public as $$
 declare adresse text;
 begin
   if to_regprocedure('net.http_post(text,jsonb,jsonb,jsonb,integer)') is null then return false; end if;
   select r.url into adresse from public.push_reglage r where r.id = 1;
-  if coalesce(adresse, '') = '' then return false; end if;
+  if coalesce(adresse, '') = '' or adresse !~ '/envoyer-push/?\Z' then return false; end if;
+  adresse := regexp_replace(adresse, '/envoyer-push/?\Z', '/reveiller-suivi');
   if not exists (
     select 1 from public.suivis_livreurs s
       left join public.positions_livreurs pl on pl.profil_id = s.profil_id
@@ -26863,7 +26866,7 @@ begin
     return false;
   end if;
   begin
-    perform net.http_post(adresse, '{"reveil": true}'::jsonb,
+    perform net.http_post(adresse, '{}'::jsonb,
       '{}'::jsonb, '{"Content-Type": "application/json"}'::jsonb, 20000);
   exception when others then
     raise warning 'reveiller_suivis : %', sqlerrm;

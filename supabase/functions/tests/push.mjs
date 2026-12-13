@@ -52,10 +52,6 @@ globalThis.fetch = async (url, o = {}) => {
     monde.base.push({ cle: o.headers.Authorization, corps: JSON.parse(o.body) });
     return monde.notification();
   }
-  if (a === SECRETS.SUPABASE_URL + "/rest/v1/rpc/suivis_a_reveiller") {
-    monde.reveils.push({ cle: o.headers.Authorization, corps: JSON.parse(o.body) });
-    return monde.a_reveiller();
-  }
   if (a === SECRETS.SUPABASE_URL + "/rest/v1/rpc/jeton_push_mort") {
     monde.morts.push({ cle: o.headers.Authorization, corps: JSON.parse(o.body) });
     return reponse("", 204);
@@ -76,8 +72,7 @@ const COURSE = { id: 501, type: "course_confiee", titre: "Nouvelle course — BZ
   corps: "Récupérer : Alpha", lien: "#/livraisons", commande_id: "cmd_km",
   jetons: ["jeton-telephone-aaaaaaaaaaaa", "jeton-telephone-bbbbbbbbbbbb"] };
 function decor(r = {}) {
-  monde.base = []; monde.morts = []; monde.google = []; monde.fcm = []; monde.reveils = [];
-  monde.a_reveiller = r.a_reveiller ?? (() => reponse([]));
+  monde.base = []; monde.morts = []; monde.google = []; monde.fcm = [];
   monde.notification = r.notification ?? (() => reponse(COURSE));
   monde.fcm_reponse = r.fcm ?? (() => reponse({ name: "projects/bizzoo-essai/messages/7" }));
   journal.length = 0;
@@ -183,28 +178,6 @@ verifie(r.statut === 200 && r.d.envoyees === 0 && r.d.echecs === 1 && !monde.fcm
   && journal.some((l) => /Firebase|FIREBASE/.test(l)), "rien ne part, et c'est dit");
 SECRETS.FIREBASE_COMPTE_SERVICE = garde;
 
-titre("6. (4.11.0) Le réveil du suivi : silencieux, et décidé par la base");
-decor({ a_reveiller: () => reponse(["jeton-livreur-muet-aaaaaaaa", "jeton-livreur-muet-bbbbbbbb"]) });
-r = await appeler({ reveil: true });
-verifie(r.statut === 200 && r.d.reveilles === 2 && r.d.sur === 2, "deux téléphones réveillés");
-verifie(monde.reveils.length === 1 && monde.reveils[0].cle === "Bearer " + SECRETS.SUPABASE_SERVICE_ROLE_KEY
-  && Object.keys(monde.reveils[0].corps).length === 0 && !monde.base.length,
-  "la base dit qui réveiller, avec la clé de service ; rien ne vient de l'appel");
-const mr = (monde.fcm[0] || {}).corps?.message || {};
-verifie(monde.fcm.length === 2 && mr.token === "jeton-livreur-muet-aaaaaaaa" && mr.data && mr.data.type === "reveil_suivi"
-  && Object.keys(mr.data).length === 1 && !mr.notification, "un message de données seul : rien ne s'affiche sur le téléphone");
-verifie(mr.android && mr.android.priority === "HIGH" && mr.android.ttl === "300s", "prioritaire (Android le laisse relancer le suivi), cinq minutes de vie");
-decor({ a_reveiller: () => reponse([]) });
-r = await appeler({ reveil: true });
-verifie(r.d.reveilles === 0 && !monde.fcm.length && !monde.google.length, "personne à réveiller : Firebase n'est même pas appelé");
-decor({ a_reveiller: () => reponse(["jeton-livreur-parti-cccccccc"]),
-  fcm: () => reponse({ error: { code: 404, message: "Requested entity was not found.", status: "NOT_FOUND",
-    details: [{ "@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError", errorCode: "UNREGISTERED" }] } }, 404) });
-r = await appeler({ reveil: true });
-verifie(r.d.reveilles === 0 && monde.morts.length === 1, "un téléphone qui n'existe plus est oublié");
-decor({ a_reveiller: () => reponse(["jeton-x-dddddddddddddddd"]) });
-r = await appeler({ reveil: "oui" });
-verifie(r.statut === 400 && !monde.reveils.length, "« reveil » doit être vrai, rien d'autre");
 verifie(!journal.some((l) => l.includes(SECRETS.SUPABASE_SERVICE_ROLE_KEY)), "la clé de service n'apparaît dans aucun journal");
 
 dire("");
