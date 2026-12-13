@@ -102,6 +102,28 @@ const VueLocaliser = (() => {
     let selection = choisi;
     let premiereFois = true;
     let donnees = null;
+    /* (4.11.0) L'état du téléphone de chaque livreur : pourquoi sa position
+       n'arrive pas, sans l'appeler. Une base d'avant : rien. */
+    let telephones = {};
+    const telephoneDe = (l) => {
+      const e = telephones && telephones[l.id];
+      if (!e) return { ok: false, texte: "Téléphone jamais déclaré : application ancienne, ou « Mes courses » jamais ouvert depuis la mise à jour." };
+      const vu = " (vu " + ilYa(e.declare_le) + ")";
+      if (e.plateforme === "web") return { ok: false, texte: "Utilise le site, pas l'application : ni alerte ni position quand la page est fermée." + vu };
+      if (e.plateforme === "ios") return { ok: false, texte: "Sur iPhone : ni alerte ni position quand l'application est fermée." + vu };
+      if (!e.application) return { ok: false, texte: "Application ancienne : à mettre à jour." + vu };
+      const manque = [];
+      if (e.notifications === false) manque.push("notifications coupées");
+      else if (e.push === false) manque.push("notifications pas encore enregistrées");
+      if (e.localisation === false) manque.push("localisation éteinte");
+      if (e.position === "aucune") manque.push("position refusée");
+      else if (e.position === "utilisation") manque.push("position pas sur « Toujours »");
+      if (e.batterie === false) manque.push("batterie limitée");
+      const appli = "Application " + e.application + (e.marque ? " · " + e.marque : "");
+      return manque.length ? { ok: false, texte: appli + " — à régler : " + manque.join(", ") + "." + vu }
+                           : { ok: true, texte: appli + " — téléphone bien réglé." + vu };
+    };
+    let telephonesConnus = false;
 
     const dessiner = () => {
       if (!donnees) return;
@@ -178,6 +200,8 @@ const VueLocaliser = (() => {
           h("div", { class: "etire" },
             h("div", { class: "gras" }, l.nom),
             h("div", { class: "tres-petit doux" }, p ? "Position " + ilYa(p.le) : "Aucune position"),
+            telephonesConnus ? h("div", { class: "tres-petit" + (telephoneDe(l).ok ? " doux" : ""), "data-telephone": telephoneDe(l).ok ? "ok" : "a-regler",
+              style: telephoneDe(l).ok ? {} : { color: "var(--orange-fonce)" } }, telephoneDe(l).texte) : null,
             course ? h("div", { class: "tres-petit" }, course.numero + " · " + (ETATS[course.etat] || course.etat) +
               (course.destination ? (km(course.distance_km) ? " · " + km(course.distance_km) + " du client" : "") : " · point du client inconnu")) : null,
             l.en_course && !l.suivi_actif ? h("div", { class: "tres-petit", style: { color: "var(--orange-fonce)" } },
@@ -194,6 +218,10 @@ const VueLocaliser = (() => {
     async function relire() {
       try {
         donnees = await Supabase.rpc("rh_localiser_livreurs");
+        try {
+          telephones = (await Supabase.rpc("rh_telephones_livreurs")) || {};
+          telephonesConnus = true;
+        } catch (_) { telephonesConnus = false; }   // base d'avant : la carte marche sans
       } catch (err) {
         if (err && err.deconnecte) throw err;
         etat.textContent = "Relecture impossible : " + err.message;

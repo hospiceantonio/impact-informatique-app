@@ -64,9 +64,46 @@ async function base(fonction: string, corps: unknown): Promise<unknown> {
   return await r.json().catch(() => null);
 }
 
+async function reveiller(): Promise<Response> {
+  if (!BASE || !SERVICE) return json({ ok: false, message: "Fonction mal réglée." }, 500);
+  let jetons: string[];
+  try {
+    const r = await base("suivis_a_reveiller", {});
+    jetons = Array.isArray(r) ? r.filter((j) => typeof j === "string" && j) as string[] : [];
+  } catch (e) {
+    console.error("envoyer-push (réveil) : " + String(e));
+    return json({ ok: false, message: "Base injoignable." }, 502);
+  }
+  if (!jetons.length) return json({ ok: true, reveilles: 0 });
+  const compte = lireCompte();
+  const acces = compte ? await jetonAcces(compte) : null;
+  if (!compte || !acces || !acces.ok) {
+    console.error("envoyer-push (réveil) : Firebase n'est pas réglé, ou refuse l'accès");
+    return json({ ok: false, message: "Firebase indisponible." }, 500);
+  }
+  let reveilles = 0;
+  for (const jeton of jetons) {
+    /* Cinq minutes de vie : un réveil qui arrive plus tard ne sert à rien,
+       le suivant est déjà parti. */
+    const envoi = await envoyerAuJeton(compte, acces.jeton, jeton, { type: "reveil_suivi" }, 300);
+    if (envoi.ok) { reveilles++; continue; }
+    if (envoi.mort) {
+      try { await base("jeton_push_mort", { jeton }); } catch (_) { /* il repartira à la prochaine */ }
+    }
+  }
+  return json({ ok: true, reveilles, sur: jetons.length });
+}
+
 Deno.serve(async (requete) => {
   if (requete.method !== "POST") return json({ ok: false, message: "Méthode non permise" }, 405);
-  const corps = await requete.json().catch(() => ({})) as { id?: unknown };
+  const corps = await requete.json().catch(() => ({})) as { id?: unknown; reveil?: unknown };
+  /* (4.11.0) LE RÉVEIL DU SUIVI. La base l'appelle toutes les deux minutes
+     quand des livreurs disponibles ne donnent plus de position. Rien ne
+     vient de l'appel : c'est la base qui dit, avec la clé de SERVICE, quels
+     téléphones réveiller (« suivis_a_reveiller »), et pas plus d'une fois
+     toutes les 8 minutes chacun. Le message est SILENCIEUX : l'application
+     le reçoit, relance son service de position, et n'affiche rien. */
+  if (corps.reveil === true) return await reveiller();
   const id = Number(corps.id);
   if (!Number.isSafeInteger(id) || id <= 0) return json({ ok: false, message: "Quelle notification ?" }, 400);
   if (!BASE || !SERVICE) return json({ ok: false, message: "Fonction mal réglée." }, 500);

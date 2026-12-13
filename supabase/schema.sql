@@ -17701,7 +17701,11 @@ begin
   end if;
   jeton := replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '');
   insert into public.suivis_livreurs as s (profil_id, jeton_hash, expire_le, cree_le)
-  values (moi, encode(sha256(convert_to(jeton, 'UTF8')), 'hex'), now() + interval '16 hours', now())
+  -- (4.11.0) Trente jours, et non plus seize heures : un service qu'Android a
+  -- arrêté doit pouvoir repartir des jours plus tard sans que le livreur
+  -- rouvre l'application. Le jeton ne sert toujours qu'à écrire SA position,
+  -- et s'efface dès qu'il n'est plus disponible.
+  values (moi, encode(sha256(convert_to(jeton, 'UTF8')), 'hex'), now() + interval '30 days', now())
   on conflict (profil_id) do update
      set jeton_hash = excluded.jeton_hash, expire_le = excluded.expire_le, cree_le = now(),
          -- (3.70.0) L'ancien reste bon 10 minutes, s'il l'était encore.
@@ -17712,7 +17716,7 @@ begin
                             -- téléphone suit aussi. Une base d'avant ne le dit pas.
                             'disponible', coalesce((select p.disponible and not p.courses_bloquees
                                                       from public.profils p where p.id = moi), true),
-                            'expire_le', now() + interval '16 hours');
+                            'expire_le', now() + interval '30 days');
 end $$;
 
 /** La position d'un livreur en course, par son jeton de suivi. Répond
@@ -25057,10 +25061,10 @@ begin
     return jsonb_build_object('continuer', false, 'en_course', false);
   end if;
   -- APPLICATION FERMÉE DES JOURS DURANT : tant que le téléphone se manifeste,
-  -- le jeton ne meurt pas (16 heures après le dernier signe ; une écriture
-  -- par heure au plus).
-  update public.suivis_livreurs set expire_le = now() + interval '16 hours'
-   where profil_id = qui and expire_le < now() + interval '15 hours';
+  -- le jeton ne meurt pas ((4.11.0) trente jours après le dernier signe ;
+  -- une écriture par jour au plus).
+  update public.suivis_livreurs set expire_le = now() + interval '30 days'
+   where profil_id = qui and expire_le < now() + interval '29 days';
   -- (3.75.0) La localisation du téléphone : coupée, ou revenue. Retenu
   -- aussitôt, sans attendre une position valable.
   if localisation is not null then
@@ -26716,3 +26720,162 @@ drop trigger if exists profils_alerte_super on public.profils;
 create trigger profils_alerte_super
   after insert or update of role on public.profils
   for each row execute function public.alerter_nouveau_super();
+
+-- =========================================================
+-- BIZZOO 4.11.0 — Le suivi des livreurs tient application fermée : un
+-- jeton de trente jours, l'état de chaque téléphone, et le réveil par le
+-- serveur (supabase/suivi-fiable.sql)
+-- =========================================================
+
+-- ---------- (4.11.0) 1. L'état du téléphone de chaque livreur ----------
+-- « Pourquoi sa position n'arrive pas ? » Jusqu'ici il fallait l'appeler.
+-- BIZZOO Admin déclare désormais, à l'ouverture de « Mes courses », ce que
+-- le téléphone permet : la version de l'application, les notifications, la
+-- position (« toujours » ou non), la batterie, la localisation. Rien de
+-- personnel — quatre oui/non, une version, une marque.
+create table if not exists public.telephones_livreurs (
+  profil_id  uuid primary key references public.profils(id) on delete cascade,
+  etat       jsonb not null default '{}'::jsonb,
+  declare_le timestamptz not null default now()
+);
+alter table public.telephones_livreurs enable row level security;
+-- Qui voit la position d'un livreur voit l'état de son téléphone.
+drop policy if exists "telephones livreurs lecture" on public.telephones_livreurs;
+create policy "telephones livreurs lecture" on public.telephones_livreurs
+  for select to authenticated
+  using (profil_id = auth.uid()
+         or public.est_super()
+         or public.est_admin_bizzoo()
+         or exists (select 1 from public.profils p
+                     where p.id = telephones_livreurs.profil_id
+                       and public.administre(p.boutique_id)));
+revoke all on public.telephones_livreurs from public, anon, authenticated;
+grant select on public.telephones_livreurs to authenticated;
+
+-- Le livreur déclare le sien. Rien n'est cru tel quel : chaque valeur est
+-- relue, bornée, et ce qui n'est pas attendu est ignoré.
+create or replace function public.declarer_etat_telephone(etat jsonb)
+returns boolean
+language plpgsql security definer set search_path = public as $$
+declare
+  moi uuid := auth.uid();
+  e   jsonb := coalesce(etat, '{}'::jsonb);
+  propre jsonb;
+begin
+  if moi is null or not public.est_livreur() or jsonb_typeof(e) <> 'object' then return false; end if;
+  propre := jsonb_strip_nulls(jsonb_build_object(
+    'plateforme', case when e ->> 'plateforme' in ('android', 'ios', 'web') then e ->> 'plateforme' else 'web' end,
+    'application', nullif(left(regexp_replace(coalesce(e ->> 'application', ''), '[^0-9A-Za-z._-]', '', 'g'), 20), ''),
+    'code', case when e ->> 'code' ~ '\A[0-9]{1,6}\Z' then (e ->> 'code')::int end,
+    'ecrans', case when e ->> 'ecrans' ~ '\A[0-9]{1,6}\Z' then (e ->> 'ecrans')::int end,
+    'android', case when e ->> 'android' ~ '\A[0-9]{1,3}\Z' then (e ->> 'android')::int end,
+    'marque', nullif(left(regexp_replace(coalesce(e ->> 'marque', ''), '[^0-9A-Za-z ._-]', '', 'g'), 40), ''),
+    'modele', nullif(left(regexp_replace(coalesce(e ->> 'modele', ''), '[^0-9A-Za-z ._()+-]', '', 'g'), 60), ''),
+    'notifications', case when jsonb_typeof(e -> 'notifications') = 'boolean' then (e -> 'notifications')::boolean end,
+    'position', case when e ->> 'position' in ('aucune', 'utilisation', 'toujours') then e ->> 'position' end,
+    'batterie', case when jsonb_typeof(e -> 'batterie') = 'boolean' then (e -> 'batterie')::boolean end,
+    'localisation', case when jsonb_typeof(e -> 'localisation') = 'boolean' then (e -> 'localisation')::boolean end,
+    'suivi', case when jsonb_typeof(e -> 'suivi') = 'boolean' then (e -> 'suivi')::boolean end,
+    'push', case when jsonb_typeof(e -> 'push') = 'boolean' then (e -> 'push')::boolean end));
+  insert into public.telephones_livreurs as t (profil_id, etat, declare_le)
+  values (moi, propre, now())
+  on conflict (profil_id) do update set etat = excluded.etat, declare_le = now();
+  return true;
+end $$;
+revoke all on function public.declarer_etat_telephone(jsonb) from public, anon;
+grant execute on function public.declarer_etat_telephone(jsonb) to authenticated;
+
+-- BIZZOO Personnel (« Localiser un livreur ») : le même état, pour qui a
+-- ce menu.
+create or replace function public.rh_telephones_livreurs() returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not public.rh_menu_ouvert('livreurs') then
+    raise exception 'Votre compte n''a pas accès à la localisation des livreurs';
+  end if;
+  return coalesce((
+    select jsonb_object_agg(t.profil_id::text, t.etat || jsonb_build_object('declare_le', t.declare_le))
+      from public.telephones_livreurs t), '{}'::jsonb);
+end $$;
+revoke all on function public.rh_telephones_livreurs() from public, anon;
+grant execute on function public.rh_telephones_livreurs() to authenticated;
+
+-- ---------- (4.11.0) 2. Le serveur réveille le suivi qui s'est arrêté ----------
+-- Android arrête le service de position (application balayée, économie de
+-- batterie) : le livreur reste « disponible », mais plus rien n'arrive.
+-- Toutes les deux minutes, la base cherche les livreurs disponibles (ou en
+-- course) dont la position se tait, et demande à la fonction « envoyer-push »
+-- de leur envoyer un signal SILENCIEUX : l'application, réveillée, relance
+-- son suivi. Rien ne s'affiche sur le téléphone.
+alter table public.suivis_livreurs add column if not exists reveille_le timestamptz;
+
+-- Qui réveiller, et avec quels téléphones. Réservé au serveur. Un livreur
+-- n'est pas réveillé plus d'une fois toutes les 8 minutes ; muet depuis plus
+-- de six heures (téléphone éteint, application retirée), une fois par heure.
+create or replace function public.suivis_a_reveiller() returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare jetons jsonb;
+begin
+  with cibles as (
+    select s.profil_id
+      from public.suivis_livreurs s
+      join public.profils p on p.id = s.profil_id
+      left join public.positions_livreurs pl on pl.profil_id = s.profil_id
+     where s.expire_le > now() and p.actif and p.role = 'livreur'
+       and (public.livreur_en_course(p.id)
+            or (coalesce(p.disponible, true) and not coalesce(p.courses_bloquees, false)))
+       and coalesce(pl.enregistre_le, s.cree_le) < now()
+           - case when public.livreur_en_course(p.id) then interval '4 minutes' else interval '8 minutes' end
+       and (s.reveille_le is null or s.reveille_le < now()
+           - case when coalesce(pl.enregistre_le, s.cree_le) < now() - interval '6 hours'
+                  then interval '1 hour' else interval '8 minutes' end)
+       and exists (select 1 from public.appareils_push a
+                    where a.compte = p.id and a.application = 'admin')
+     order by s.reveille_le nulls first
+     limit 100
+       for update of s skip locked),
+  notes as (
+    update public.suivis_livreurs s set reveille_le = now()
+      from cibles c where s.profil_id = c.profil_id
+    returning s.profil_id)
+  select coalesce(jsonb_agg(a.jeton), '[]'::jsonb) into jetons
+    from public.appareils_push a
+   where a.application = 'admin' and a.compte in (select n.profil_id from notes n);
+  return jetons;
+end $$;
+revoke all on function public.suivis_a_reveiller() from public, anon, authenticated;
+
+-- L'horloge : s'il y a quelqu'un à réveiller, une demande à la fonction
+-- d'envoi (la même adresse que les notifications). Jamais bloquant.
+create or replace function public.reveiller_suivis() returns boolean
+language plpgsql security definer set search_path = public as $$
+declare adresse text;
+begin
+  if to_regprocedure('net.http_post(text,jsonb,jsonb,jsonb,integer)') is null then return false; end if;
+  select r.url into adresse from public.push_reglage r where r.id = 1;
+  if coalesce(adresse, '') = '' then return false; end if;
+  if not exists (
+    select 1 from public.suivis_livreurs s
+      left join public.positions_livreurs pl on pl.profil_id = s.profil_id
+     where s.expire_le > now()
+       and coalesce(pl.enregistre_le, s.cree_le) < now() - interval '4 minutes'
+       and (s.reveille_le is null or s.reveille_le < now() - interval '8 minutes')) then
+    return false;
+  end if;
+  begin
+    perform net.http_post(adresse, '{"reveil": true}'::jsonb,
+      '{}'::jsonb, '{"Content-Type": "application/json"}'::jsonb, 20000);
+  exception when others then
+    raise warning 'reveiller_suivis : %', sqlerrm;
+    return false;
+  end;
+  return true;
+end $$;
+revoke all on function public.reveiller_suivis() from public, anon, authenticated;
+
+do $$
+begin
+  if exists (select 1 from pg_extension where extname = 'pg_cron') then
+    perform cron.schedule('suivi-reveil', '*/2 * * * *', 'select public.reveiller_suivis()');
+  end if;
+end $$;

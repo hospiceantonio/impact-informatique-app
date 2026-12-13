@@ -867,6 +867,98 @@ public class MainActivity extends Activity {
             });
         }
 
+        /**
+         * (4.11.0) Un jeton de suivi neuf, sans rien démarrer : le service en
+         * marche s'en sert aussitôt, même quand la page est cachée.
+         */
+        @JavascriptInterface
+        public void majJetonSuivi(String jeton) {
+            if (!getResources().getBoolean(R.bool.suivi_position)) return;
+            ServiceSuiviPosition.changerJeton(MainActivity.this, jeton);
+        }
+
+        /** (4.11.0) La localisation du téléphone est-elle allumée (GPS ou réseau) ? */
+        @JavascriptInterface
+        public boolean localisationAllumee() {
+            try {
+                android.location.LocationManager l =
+                        (android.location.LocationManager) getSystemService(LOCATION_SERVICE);
+                return l == null || l.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER)
+                        || l.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER);
+            } catch (Exception e) {
+                return true;
+            }
+        }
+
+        @JavascriptInterface
+        public void ouvrirReglagesLocalisation() {
+            runOnUiThread(() -> {
+                try {
+                    startActivity(new Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS));
+                } catch (Exception e) { /* réglage introuvable sur ce téléphone */ }
+            });
+        }
+
+        /** (4.11.0) Les alertes de course peuvent-elles sonner ? */
+        @JavascriptInterface
+        public boolean notificationsCourses() {
+            return ServiceNotifications.coursesPermises(MainActivity.this);
+        }
+
+        /** (4.11.0) Demander les notifications ; déjà refusées : mener au réglage. */
+        @JavascriptInterface
+        public void reglerNotifications() {
+            runOnUiThread(() -> {
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                            && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                            && shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
+                        requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, CODE_NOTIFICATIONS);
+                        return;
+                    }
+                    Intent reglage = new Intent();
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        reglage.setAction(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                        reglage.putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName());
+                    } else {
+                        reglage.setAction(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                        reglage.setData(Uri.parse("package:" + getPackageName()));
+                    }
+                    startActivity(reglage);
+                } catch (Exception e) { /* réglage introuvable sur ce téléphone */ }
+            });
+        }
+
+        /**
+         * (4.11.0) L'état de ce téléphone, en une fois : ce que la page
+         * montre au livreur avant « Disponible », et ce qu'elle déclare à
+         * la base pour que BIZZOO voie qui est mal réglé sans l'appeler.
+         * Rien de personnel : la version, la marque, quatre oui/non.
+         */
+        @JavascriptInterface
+        public String etatTelephone() {
+            try {
+                org.json.JSONObject etat = new org.json.JSONObject();
+                etat.put("application", versionApplication());
+                etat.put("code", MiseAJourEcrans.versionApplication(MainActivity.this));
+                etat.put("ecrans", versionEcrans);
+                etat.put("android", Build.VERSION.SDK_INT);
+                etat.put("marque", Build.MANUFACTURER == null ? "" : Build.MANUFACTURER);
+                etat.put("modele", Build.MODEL == null ? "" : Build.MODEL);
+                etat.put("notifications", ServiceNotifications.coursesPermises(MainActivity.this));
+                boolean utilisation = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                        || checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+                etat.put("position", !utilisation ? "aucune" : positionToujours() ? "toujours" : "utilisation");
+                etat.put("batterie", sansEconomieBatterie());
+                etat.put("localisation", localisationAllumee());
+                etat.put("suivi", ServiceSuiviPosition.actif);
+                etat.put("push", !ServiceNotifications.jeton(MainActivity.this).isEmpty());
+                return etat.toString();
+            } catch (Exception e) {
+                return "{}";
+            }
+        }
+
         @JavascriptInterface
         public void arreterSuivi() {
             if (!getResources().getBoolean(R.bool.suivi_position)) return;

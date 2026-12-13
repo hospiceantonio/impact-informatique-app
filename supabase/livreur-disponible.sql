@@ -450,10 +450,10 @@ begin
     return jsonb_build_object('continuer', false, 'en_course', false);
   end if;
   -- APPLICATION FERMÉE DES JOURS DURANT : tant que le téléphone se manifeste,
-  -- le jeton ne meurt pas (16 heures après le dernier signe ; une écriture
-  -- par heure au plus).
-  update public.suivis_livreurs set expire_le = now() + interval '16 hours'
-   where profil_id = qui and expire_le < now() + interval '15 hours';
+  -- le jeton ne meurt pas ((4.11.0) trente jours après le dernier signe ;
+  -- une écriture par jour au plus).
+  update public.suivis_livreurs set expire_le = now() + interval '30 days'
+   where profil_id = qui and expire_le < now() + interval '29 days';
   -- (3.75.0) La localisation du téléphone : coupée, ou revenue. Retenu
   -- aussitôt, sans attendre une position valable.
   if localisation is not null then
@@ -521,7 +521,11 @@ begin
   end if;
   jeton := replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '');
   insert into public.suivis_livreurs as s (profil_id, jeton_hash, expire_le, cree_le)
-  values (moi, encode(sha256(convert_to(jeton, 'UTF8')), 'hex'), now() + interval '16 hours', now())
+  -- (4.11.0) Trente jours, et non plus seize heures : un service qu'Android a
+  -- arrêté doit pouvoir repartir des jours plus tard sans que le livreur
+  -- rouvre l'application. Le jeton ne sert toujours qu'à écrire SA position,
+  -- et s'efface dès qu'il n'est plus disponible.
+  values (moi, encode(sha256(convert_to(jeton, 'UTF8')), 'hex'), now() + interval '30 days', now())
   on conflict (profil_id) do update
      set jeton_hash = excluded.jeton_hash, expire_le = excluded.expire_le, cree_le = now(),
          -- (3.70.0) L'ancien reste bon 10 minutes, s'il l'était encore.
@@ -532,7 +536,7 @@ begin
                             -- téléphone suit aussi. Une base d'avant ne le dit pas.
                             'disponible', coalesce((select p.disponible and not p.courses_bloquees
                                                       from public.profils p where p.id = moi), true),
-                            'expire_le', now() + interval '16 hours');
+                            'expire_le', now() + interval '30 days');
 end $$;
 revoke all on function public.ouvrir_suivi_livreur() from public, anon;
 grant execute on function public.ouvrir_suivi_livreur() to authenticated;
