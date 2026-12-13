@@ -2,6 +2,12 @@
 <html lang="fr">
 <head>
 <meta charset="UTF-8">
+<!-- (4.9.0) CE QUE LA PAGE A LE DROIT DE CHARGER. Les programmes : ceux
+     de BIZZOO, le pixel de Meta et la page de paiement de KkiaPay — rien
+     d'autre, et aucun programme écrit dans la page elle-même. Un texte
+     piégé qui parviendrait à s'afficher ne s'exécute donc pas.
+     Éprouvé par tools/banc-page-fermee.mjs. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://connect.facebook.net https://cdn.kkiapay.me; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https: wss:; frame-src https:; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self' https://www.facebook.com">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=5">
 <title>BIZZOO — Toutes vos boutiques</title>
 <meta name="description" content="BIZZOO réunit les boutiques de votre ville : parcourez leurs catalogues, comparez les prix, commandez et payez par Mobile Money.">
@@ -33,19 +39,7 @@
      décide de ce que chacun voit. Le clic droit reste dans les champs de
      saisie (coller une adresse, un numéro). Pas dans l'application
      installée, où l'appui long sert à autre chose. -->
-<script>
-  (function () {
-    if (location.hostname === "appassets.androidx.dev" || window.BizzooIOS) return;
-    var champ = function (e) {
-      var t = e.target;
-      return !!(t && t.closest && t.closest("input, textarea, select, [contenteditable]"));
-    };
-    document.addEventListener("contextmenu", function (e) { if (!champ(e)) e.preventDefault(); });
-    document.addEventListener("keydown", function (e) {
-      if ((e.ctrlKey || e.metaKey) && (e.key === "u" || e.key === "U")) e.preventDefault();
-    });
-  })();
-</script>
+<script src="js/sans-source.js"></script>
 </head>
 <body>
 

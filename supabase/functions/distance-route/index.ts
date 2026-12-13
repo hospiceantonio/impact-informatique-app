@@ -45,8 +45,11 @@ const cleGoogle = () => (Deno.env.get("GOOGLE_MAPS_KEY") ?? "").trim();
    un point posé à l'autre bout du monde. */
 const VOL_OISEAU_MAX_KM = 150;
 
+import { sousOrigine } from "../_partage/origines.ts";
+
 const CORS = {
-  "Access-Control-Allow-Origin": "*",
+  // (4.9.0) L'origine est posée appel par appel (_partage/origines.ts) :
+  // la page de BIZZOO reçoit la sienne, une autre est refusée.
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
@@ -113,7 +116,7 @@ async function trajetGoogle(o: { latitude: number; longitude: number },
   return Number.isFinite(m) && m > 0 ? Math.round(m) : null;
 }
 
-Deno.serve(async (requete) => {
+Deno.serve(sousOrigine(async (requete) => {
   if (requete.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (requete.method !== "POST") return json({ actif: false, message: "Méthode non permise" }, 405);
 
@@ -173,4 +176,4 @@ Deno.serve(async (requete) => {
        estimation, et la base celle du vol d'oiseau. */
     return json({ actif: true, distance_km: null, message: "Distance par la route indisponible." });
   }
-});
+}));

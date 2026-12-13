@@ -211,7 +211,7 @@ const App = { evenementInstallation: null };
         '<div class="carte"><div class="carte-titre">Un problème est survenu</div>' +
         '<p style="margin:0 0 12px;font-size:13.5px;color:var(--encre-douce)">' +
         Utils.echapper(err && err.message ? err.message : "Erreur inattendue.") + "</p>" +
-        '<button type="button" class="btn btn-clair" onclick="location.reload()">Recharger l\'application</button></div>';
+        '<button type="button" class="btn btn-clair" data-recharger>Recharger l\'application</button></div>';
     }
     if (!conserverPosition) {
       vue.scrollTop = 0;
@@ -498,7 +498,7 @@ const App = { evenementInstallation: null };
         "<p>Impossible de charger le catalogue</p>" +
         "<small>Vérifiez votre connexion internet puis réessayez. " +
         "Une fois chargé, le catalogue reste consultable hors connexion.</small>" +
-        '<button type="button" class="btn" onclick="location.reload()">' +
+        '<button type="button" class="btn" data-recharger>' +
           UI.icone("actualiser") + "Réessayer</button>" +
       "</div>";
   }
@@ -653,5 +653,20 @@ const App = { evenementInstallation: null };
     }
   }
 
+  /* (4.10.0) L'application Android ou iPhone reçoit ses écrans du site, sans
+     réinstallation. Ce signe lui dit que ceux-ci démarrent : sans lui
+     trois ouvertures de suite, elle revient aux écrans qu'elle embarque. */
+  try {
+    if (window.AndroidPont && typeof AndroidPont.ecransVivants === "function") AndroidPont.ecransVivants();
+    else if (window.BizzooIOS && typeof BizzooIOS.ecransVivants === "function") BizzooIOS.ecransVivants();
+  } catch (_) { /* une application plus ancienne : rien à lui dire */ }
+
   demarrer();
 })();
+
+/* (4.9.0) « Recharger », « Réessayer » : la page n'accepte plus de
+   programme écrit dans une balise. Le bouton porte une marque, et c'est
+   ici qu'on l'écoute. */
+document.addEventListener("click", (e) => {
+  if (e.target && e.target.closest && e.target.closest("[data-recharger]")) location.reload();
+});

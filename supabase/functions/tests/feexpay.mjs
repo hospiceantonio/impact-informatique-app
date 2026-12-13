@@ -216,10 +216,20 @@ async function appeler(porte, corps) {
    réévalue pas un module déjà chargé, et un simple « ?variante » ne suffit
    pas. On copie le fichier tel quel — pas une ligne n'est modifiée pour
    l'essai. */
-const { mkdtempSync, copyFileSync } = await import("node:fs");
+const { mkdtempSync, copyFileSync, mkdirSync } = await import("node:fs");
 const { tmpdir } = await import("node:os");
 const { join } = await import("node:path");
 const { pathToFileURL } = await import("node:url");
+
+/* (4.9.0) Les fonctions importent « ../_partage/origines.ts » : la copie
+   garde la même forme — un dossier pour la fonction, « _partage » à côté. */
+function dossierDeCopie(prefixe) {
+  const racine = mkdtempSync(join(tmpdir(), prefixe));
+  mkdirSync(join(racine, "f"));
+  mkdirSync(join(racine, "_partage"));
+  copyFileSync(new URL("../_partage/origines.ts", import.meta.url), join(racine, "_partage", "origines.ts"));
+  return join(racine, "f");
+}
 
 const PAYER = { action: "payer", commande: "cmd_essai", tel: "97444893",
                 numero: "0197444893", reseau: "MTN" };
@@ -759,7 +769,7 @@ titre("Un réseau se referme par réglage, pas par déploiement");
 SECRETS.FEEXPAY_RESEAUX = "mtn,moov";
 portes.length = 0;
 {
-  const dossier = mkdtempSync(join(tmpdir(), "bizzoo-reseaux-"));
+  const dossier = dossierDeCopie("bizzoo-reseaux-");
   const vers = join(dossier, "feexpay.ts");
   copyFileSync(new URL("../feexpay/index.ts", import.meta.url), vers);
   await import(pathToFileURL(vers).href);
@@ -793,7 +803,7 @@ egal(monde.feexAppels.length, 1, "les réseaux restés ouverts passent toujours"
    est lue au chargement, il faut un second exemplaire du module. */
 titre("Sans adresse de vérification, on n'ouvre rien");
 
-const copie = mkdtempSync(join(tmpdir(), "bizzoo-sans-verification-"));
+const copie = dossierDeCopie("bizzoo-sans-verification-");
 SECRETS.FEEXPAY_STATUT = "";
 portes.length = 0;
 for (const nom of ["feexpay", "feexpay-webhook"]) {

@@ -45,6 +45,11 @@ mkdir -p "$SORTIE"
 for f in "${FICHIERS[@]}"; do cp "$f" "$SORTIE/"; done
 for d in "${DOSSIERS[@]}"; do cp -R "$d" "$SORTIE/"; done
 
+# (4.10.0) LA LISTE DES ÉCRANS, pour les applications Android déjà
+# installées : elles y lisent s'il existe plus récent que ce qu'elles
+# ont, et ne téléchargent que la différence (android/liste-ecrans.js).
+for d in client admin; do node android/liste-ecrans.js "$SORTIE/$d" >/dev/null; done
+
 # Le .htaccess ne sert qu'à un hébergement Apache ou LiteSpeed. GitHub
 # Pages l'ignorerait — et le publierait comme un fichier ordinaire.
 if [ "$HEBERGEMENT" = 1 ]; then cp hebergement/htaccess "$SORTIE/.htaccess"; fi

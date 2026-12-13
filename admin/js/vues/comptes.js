@@ -1040,19 +1040,21 @@ const VueComptes = (() => {
     /* (3.59.0) L'ADMINISTRATEUR D'UNE BOUTIQUE CRÉE ET GÈRE LES SIENS — les
        livreurs de SA boutique. Ceux de BIZZOO, il les voit sans y toucher. */
     const chezMoi = !gere && Supabase.estAdmin() && !Supabase.estCompteEnseigne();
-    let comptes, positions;
+    let comptes, positions, telephones;
     try {
       const deBizzoo = () => Store.listerLivreurs().then((l) => l.map((c) => ({
         id: c.id, email: c.email, nom: c.nom, tel: c.tel, actif: c.actif, role: "livreur",
         boutiqueId: c.bizzoo ? "" : Supabase.boutiqueDuCompte(), bizzoo: c.bizzoo })));
-      [comptes, positions] = await Promise.all([
+      [comptes, positions, telephones] = await Promise.all([
         gere ? Store.listerComptes()
           : chezMoi
             ? Promise.all([Store.listerComptes(), deBizzoo()]).then(([miens, tous]) =>
                 miens.filter((c) => c.role === "livreur")
                   .concat(tous.filter((c) => c.bizzoo)))
             : deBizzoo(),
-        Store.positionsLivreurs()]);
+        Store.positionsLivreurs(),
+        /* (4.11.0) L'état du téléphone de chacun. Une base d'avant : rien. */
+        typeof Store.telephonesLivreurs === "function" ? Store.telephonesLivreurs() : null]);
     } catch (err) {
       vue.innerHTML = '<div class="carte"><div class="carte-titre">Livreurs indisponibles</div>' +
         '<p class="aide" style="margin:0">' + Utils.echapper(err.message) + "</p></div>";
@@ -1068,6 +1070,47 @@ const VueComptes = (() => {
        rien n'est arrivé depuis une heure, la course ne lui parvient qu'en
        dernier (il passe pour « loin »). Le plus souvent : deux réglages
        d'Android qu'il n'a pas faits. Cette liste dit qui appeler. */
+    /* (4.11.0) POURQUOI SA POSITION N'ARRIVE PAS — sans l'appeler. Le
+       téléphone du livreur déclare ce qu'il permet (« Mes courses ») : la
+       version de l'application, les notifications, la position, la
+       batterie, la localisation. « ok » : rien à régler. */
+    const telephoneDe = (c) => {
+      if (!telephones) return null;
+      const t = telephones[c.id];
+      if (!t || !t.etat) {
+        return { ok: false, texte: "Téléphone jamais déclaré : application ancienne, ou « Mes courses » jamais ouvert depuis la mise à jour." };
+      }
+      const e = t.etat;
+      const quand = Utils.ilYA(new Date(t.declare_le).getTime());
+      const vu = quand ? " (vu " + quand + ")" : "";
+      if (e.plateforme === "web") {
+        return { ok: false, texte: "Utilise le site, pas l'application : ni alerte ni position quand la page est fermée." + vu };
+      }
+      if (e.plateforme === "ios") {
+        return { ok: false, texte: "Sur iPhone : ni alerte ni position quand l'application est fermée." + vu };
+      }
+      if (!e.application) {
+        return { ok: false, texte: "Application ancienne : à mettre à jour." + vu };
+      }
+      const manque = [];
+      if (e.notifications === false) manque.push("notifications coupées");
+      else if (e.push === false) manque.push("notifications pas encore enregistrées");
+      if (e.localisation === false) manque.push("localisation éteinte");
+      if (e.position === "aucune") manque.push("position refusée");
+      else if (e.position === "utilisation") manque.push("position pas sur « Toujours »");
+      if (e.batterie === false) manque.push("batterie limitée");
+      const appli = "Application " + e.application + (e.marque ? " · " + e.marque : "");
+      return manque.length
+        ? { ok: false, texte: appli + " — à régler : " + manque.join(", ") + "." + vu }
+        : { ok: true, texte: appli + " — téléphone bien réglé." + vu };
+    };
+    const htmlTelephone = (c) => {
+      const t = telephoneDe(c);
+      if (!t) return "";
+      return '<div class="livreur-position ' + (t.ok ? "livreur-position-ok" : "livreur-position-manque") +
+        '" data-telephone="' + (t.ok ? "ok" : "a-regler") + '">' + UI.icone(t.ok ? "telephone" : "alerte", "ic-sm") + " " +
+        Utils.echapper(t.texte) + "</div>";
+    };
     const UNE_HEURE = 3600 * 1000;
     const ageDe = (c) => {
       const p = positions && positions[c.id];
@@ -1106,6 +1149,8 @@ const VueComptes = (() => {
                   Utils.echapper(c.nom || c.email || c.tel || "Livreur") + "</strong>" +
                   '<span class="aide">Dernière position : ' + Utils.echapper(ilYA(ageDe(c))) + "</span>" +
                   (tel ? ' · <a href="tel:' + Utils.echapper(tel) + '">' + Utils.echapper(c.tel) + "</a>" : "") +
+                  /* (4.11.0) La raison, quand le téléphone l'a dite. */
+                  (telephoneDe(c) ? '<span class="aide lp-muet-raison">' + Utils.echapper(telephoneDe(c).texte) + "</span>" : "") +
                 "</div>";
               }).join("") + "</details>"
           : "") +
@@ -1133,7 +1178,10 @@ const VueComptes = (() => {
         : "";
       return '<div class="livreur-bloc" data-cherche="' +
         Utils.echapper(Utils.sansAccent([c.nom, c.email, c.tel].filter(Boolean).join(" "))) + '">' + (gere || (chezMoi && !c.bizzoo) ? htmlLigne(c, false) : ligneLecture(c)) +
-        etat + vehicule + "</div>";
+        etat + vehicule +
+        /* (4.11.0) Son téléphone : à qui voit sa position (pas à une
+           boutique pour un livreur de BIZZOO). */
+        ((gere || (chezMoi && !c.bizzoo)) && c.actif !== false ? htmlTelephone(c) : "") + "</div>";
     };
     vue.innerHTML = htmlMuets +
       '<div class="carte">' +

@@ -67,8 +67,11 @@ const OUVERTS = (Deno.env.get("RH_REVERSEMENT_RESEAUX") ?? "")
   .split(",").map((r) => r.trim().toLowerCase()).filter(Boolean);
 const ouvert = (reseau: string) => OUVERTS.length === 0 || OUVERTS.includes(reseau);
 
+import { sousOrigine } from "../_partage/origines.ts";
+
 const CORS = {
-  "Access-Control-Allow-Origin": "*",
+  // (4.9.0) L'origine est posée appel par appel (_partage/origines.ts) :
+  // la page de BIZZOO reçoit la sienne, une autre est refusée.
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
@@ -222,7 +225,7 @@ async function envoyer(retrait: string, jeton: string): Promise<Response> {
   return repondre({ statut: issue === "paye" ? "paye" : issue === "echoue" ? "echoue" : "envoye", reference });
 }
 
-Deno.serve(async (requete: Request): Promise<Response> => {
+Deno.serve(sousOrigine(async (requete: Request): Promise<Response> => {
   if (requete.method === "OPTIONS") return new Response(null, { headers: CORS });
   if (requete.method !== "POST") return repondre({ erreur: "POST seulement" }, 405);
   if (!BASE || !SERVICE) return repondre({ erreur: "fonction mal configurée" }, 500);
@@ -247,4 +250,4 @@ Deno.serve(async (requete: Request): Promise<Response> => {
     console.error("rh-reversement", err);
     return repondre({ erreur: String((err as Error).message || err) }, 500);
   }
-});
+}));

@@ -40,6 +40,7 @@ import { ImapFlow } from "npm:imapflow@2.0.5";
 import nodemailer from "npm:nodemailer@10.0.10";
 import PostalMime from "npm:postal-mime@2.7.6";
 
+import { sousOrigine } from "../_partage/origines.ts";
 const BASE = Deno.env.get("SUPABASE_URL") ?? "";
 const ANON = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
 const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
@@ -55,7 +56,8 @@ const PIECE_MAX = 10 * 1024 * 1024;
 const ENVOI_MAX = 15 * 1024 * 1024;
 
 const CORS = {
-  "Access-Control-Allow-Origin": "*",
+  // (4.9.0) L'origine est posée appel par appel (_partage/origines.ts) :
+  // la page de BIZZOO reçoit la sienne, une autre est refusée.
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
@@ -408,7 +410,7 @@ async function envoyer(e: Employe, mdp: string, corps: Envoi) {
 
 /* ---------- La porte d'entrée ---------- */
 
-Deno.serve(async (req) => {
+Deno.serve(sousOrigine(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ ok: false, message: "POST seulement" }, 405);
   let corps: Record<string, unknown>;
@@ -490,4 +492,4 @@ Deno.serve(async (req) => {
     console.error("rh-messagerie", action, err);
     return json({ ok: false, code: "erreur", message: "La messagerie a rencontré un problème. Réessayez." });
   }
-});
+}));

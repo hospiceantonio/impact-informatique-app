@@ -28,12 +28,14 @@
 
 import { envoyerAuSujet, lireCompte, SUJET_TOUS } from "../_partage/fcm.ts";
 
+import { sousOrigine } from "../_partage/origines.ts";
 const BASE = Deno.env.get("SUPABASE_URL") ?? "";
 const ANON = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
 const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 
 const CORS = {
-  "Access-Control-Allow-Origin": "*",
+  // (4.9.0) L'origine est posée appel par appel (_partage/origines.ts) :
+  // la page de BIZZOO reçoit la sienne, une autre est refusée.
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
@@ -59,7 +61,7 @@ async function noter(id: number, resultat: string) {
   } catch (_) { /* la notification est partie ou non : la noter n'est qu'un plus */ }
 }
 
-Deno.serve(async (requete) => {
+Deno.serve(sousOrigine(async (requete) => {
   if (requete.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (requete.method !== "POST") return json({ ok: false, message: "Méthode non permise" }, 405);
 
@@ -118,4 +120,4 @@ Deno.serve(async (requete) => {
     message: envoi.ok
       ? "Live annoncé : la notification part vers tous les téléphones."
       : "Live ouvert, mais la notification a échoué : " + envoi.message });
-});
+}));

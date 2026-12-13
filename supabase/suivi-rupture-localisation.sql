@@ -1190,10 +1190,10 @@ begin
     return jsonb_build_object('continuer', false, 'en_course', false);
   end if;
   -- APPLICATION FERMÉE DES JOURS DURANT : tant que le téléphone se manifeste,
-  -- le jeton ne meurt pas (16 heures après le dernier signe ; une écriture
-  -- par heure au plus).
-  update public.suivis_livreurs set expire_le = now() + interval '16 hours'
-   where profil_id = qui and expire_le < now() + interval '15 hours';
+  -- le jeton ne meurt pas ((4.11.0) trente jours après le dernier signe ;
+  -- une écriture par jour au plus).
+  update public.suivis_livreurs set expire_le = now() + interval '30 days'
+   where profil_id = qui and expire_le < now() + interval '29 days';
   -- (3.75.0) La localisation du téléphone : coupée, ou revenue. Retenu
   -- aussitôt, sans attendre une position valable.
   if localisation is not null then

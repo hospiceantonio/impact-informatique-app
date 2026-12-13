@@ -626,5 +626,25 @@
  [
   "^Commande ((?:BZ|CMD|cmd)[-_][\\w-]+)\\.$",
   "Order $1."
+ ],
+ [
+  "^(\\d+) demandes « (.+?) » en (\\d+) (min|s) depuis une même connexion\\. Les suivantes sont refusées jusqu'à la fin de cette durée\\.$",
+  "$1 “$2” requests in $3 $4 from the same connection. Further ones are refused until this period ends."
+ ],
+ [
+  "^(\\d+) demandes « (.+?) » en (\\d+) (min|s) depuis un même compte client\\. Les suivantes sont refusées jusqu'à la fin de cette durée\\.$",
+  "$1 “$2” requests in $3 $4 from the same customer account. Further ones are refused until this period ends."
+ ],
+ [
+  "^(\\d+) demandes « (.+?) » en (\\d+) (min|s) depuis le compte (.+?)\\. Les suivantes sont refusées jusqu'à la fin de cette durée\\.$",
+  "$1 “$2” requests in $3 $4 from the account $5. Further ones are refused until this period ends."
+ ],
+ [
+  "^Le mot de passe du compte (.+?) a été donné correctement, puis le code reçu par SMS a été raté cinq fois\\. Si ce n'est pas lui, changez son mot de passe\\.$",
+  "The password of the account $1 was entered correctly, then the code received by SMS was entered wrong five times. If it was not them, change their password."
+ ],
+ [
+  "^(.+?) est maintenant superadministrateur\\. Décidé par : (.+?)\\. Si ce n'est pas voulu, retirez-lui ce rôle dans Comptes\\.$",
+  "$1 is now a super administrator. Decided by: $2. If this was not intended, remove this role in Accounts."
  ]
 ]

@@ -27,6 +27,74 @@ final class BizzooController: UIViewController, WKNavigationDelegate, WKUIDelega
     private var positionReply: ((Any?, String?) -> Void)?
     private let variant = Bundle.main.bundleIdentifier?.hasSuffix(".admin") == true ? "admin" : "client"
 
+    // (4.10.0) Les écrans mis à jour depuis le site (voir Ecrans.swift) :
+    // le dossier servi — celui de l'application, ou un plus récent rangé
+    // dans le téléphone. Choisi à l'ouverture, jamais changé sans recharger.
+    private var racineServie: URL?
+    private var versionEcrans = 0
+    private var quitteLe: Date?
+    private var derniereVerification: Date?
+    private static let absencePourRecharger: TimeInterval = 30 * 60
+    private static let entreDeuxVerifications: TimeInterval = 30 * 60
+
+    private var ecransEmbarques: URL? { Bundle.main.resourceURL?.appendingPathComponent(variant, isDirectory: true) }
+    private var racineEcrans: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return base.appendingPathComponent("ecrans", isDirectory: true)
+    }
+    private var adresseEcrans: String { "https://www.bizzoomarket.com/" + variant + "/" }
+    /// Le numéro des écrans que l'application embarque (lu dans leur liste).
+    private var versionEmbarquee: Int {
+        guard let embarques = ecransEmbarques else { return Int.max }
+        return Ecrans.lire(try? Data(contentsOf: embarques.appendingPathComponent(Ecrans.liste)))?.version ?? Int.max
+    }
+
+    /// À l'ouverture : les écrans rangés s'ils sont plus récents et sains, sinon les embarqués.
+    private func choisirEcrans() {
+        let application = versionEmbarquee
+        Ecrans.nettoyer(racineEcrans, versionApplication: application)
+        var dossier = Ecrans.dossierActif(racineEcrans, versionApplication: application)
+        let version = dossier == nil ? 0 : Ecrans.versionRangee(racineEcrans)
+        // Des écrans qui n'ont pas démarré trois fois de suite sont écartés.
+        if dossier != nil && !Ecrans.compterEssai(racineEcrans, version: version) { dossier = nil }
+        racineServie = dossier ?? ecransEmbarques
+        versionEcrans = dossier == nil ? application : version
+    }
+
+    private func chargerEcrans() {
+        guard let root = racineServie, FileManager.default.fileExists(atPath: root.appendingPathComponent("index.html").path) else { return }
+        web.loadFileURL(root.appendingPathComponent("index.html"), allowingReadAccessTo: root)
+    }
+
+    /// Va voir le site, hors du fil de l'écran. Les écrans trouvés serviront à la prochaine ouverture.
+    private func verifierEcrans() {
+        if let derniere = derniereVerification, Date().timeIntervalSince(derniere) < Self.entreDeuxVerifications { return }
+        derniereVerification = Date()
+        guard let embarques = ecransEmbarques else { return }
+        let racine = racineEcrans, application = versionEmbarquee, adresse = adresseEcrans
+        if application == Int.max { return }   // pas de liste embarquée : on ne sait pas comparer
+        DispatchQueue.global(qos: .utility).async {
+            _ = Ecrans.mettreAJour(racine: racine, versionApplication: application, adresse: adresse, embarques: embarques)
+        }
+    }
+
+    @objc private func partiEnArrierePlan() { quitteLe = Date() }
+
+    @objc private func revenuAuPremierPlan() {
+        let absence = quitteLe.map { Date().timeIntervalSince($0) } ?? 0
+        quitteLe = nil
+        // De retour après une longue absence : les écrans arrivés entre-temps
+        // se posent. Jamais après une courte sortie (un paiement à valider).
+        if absence >= Self.absencePourRecharger,
+           Ecrans.dossierActif(racineEcrans, versionApplication: versionEmbarquee) != nil,
+           Ecrans.versionRangee(racineEcrans) > versionEcrans {
+            choisirEcrans()
+            chargerEcrans()
+        }
+        verifierEcrans()
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
@@ -49,9 +117,13 @@ final class BizzooController: UIViewController, WKNavigationDelegate, WKUIDelega
             web.trailingAnchor.constraint(equalTo: view.trailingAnchor)
         ])
         locationManager.delegate = self
-        if let root = Bundle.main.resourceURL?.appendingPathComponent(variant), FileManager.default.fileExists(atPath: root.appendingPathComponent("index.html").path) {
-            web.loadFileURL(root.appendingPathComponent("index.html"), allowingReadAccessTo: root)
-        }
+        choisirEcrans()
+        chargerEcrans()
+        verifierEcrans()
+        NotificationCenter.default.addObserver(self, selector: #selector(partiEnArrierePlan),
+                                               name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(revenuAuPremierPlan),
+                                               name: UIApplication.willEnterForegroundNotification, object: nil)
     }
 
     // Le pont natif reste réservé au contenu embarqué de l'application.
@@ -61,6 +133,10 @@ final class BizzooController: UIViewController, WKNavigationDelegate, WKUIDelega
             replyHandler(nil, "Origine refusée"); return
         }
         switch action {
+        case "vivants":
+            // (4.10.0) La page a démarré : les écrans en service marchent.
+            Ecrans.vivants(racineEcrans)
+            replyHandler(true, nil)
         case "position":
             guard positionReply == nil else { replyHandler(nil, "Une demande de position est déjà en cours"); return }
             positionReply = replyHandler
@@ -113,7 +189,8 @@ final class BizzooController: UIViewController, WKNavigationDelegate, WKUIDelega
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
         if url.isFileURL {
-            guard let root = Bundle.main.resourceURL?.appendingPathComponent(variant).standardizedFileURL.path,
+            // (4.10.0) Le dossier servi : celui de l'application, ou les écrans rangés.
+            guard let root = racineServie?.standardizedFileURL.path,
                   url.standardizedFileURL.path.hasPrefix(root + "/") else { decisionHandler(.cancel); return }
             decisionHandler(.allow); return
         }

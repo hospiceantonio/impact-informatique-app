@@ -103,7 +103,7 @@ const titre = (q) => { dire(""); dire("== " + q); };
 const module = await import("../lieu/index.ts");
 const porte = portes.pop();
 async function appeler(corps) {
-  const r = await porte(new Request("https://fonction.essai/lieu", { method: "POST", body: JSON.stringify(corps) }));
+  const r = await porte(new Request("https://fonction.essai/lieu", { method: "POST", body: JSON.stringify(corps), headers: { Origin: "https://www.bizzoomarket.com" } }));
   return { statut: r.status, d: await r.json().catch(() => null), cors: r.headers.get("Access-Control-Allow-Origin") };
 }
 const ICI = { latitude: 6.4012, longitude: 2.3401 };
@@ -114,7 +114,7 @@ decor({ connu: () => reponse({ nom: "Sèdomey, Togoudo, Godomey", plafond_attein
 r = await appeler({ action: "nommer", ...ICI });
 verifie(r.d.nom === "Sèdomey, Togoudo, Godomey" && r.d.cache === true && !monde.source.length,
   "déjà connu : rendu tel quel, la source n'est pas redemandée");
-verifie(r.cors === "*", "le navigateur peut l'appeler (CORS)");
+verifie(r.cors === "https://www.bizzoomarket.com", "le navigateur peut l'appeler depuis le site (4.9.0 : son origine, plus « * »)");
 decor();
 r = await appeler({ action: "nommer", ...ICI });
 verifie(monde.source.length === 1 && /\/reverse\?/.test(monde.source[0].url) &&

@@ -8468,3 +8468,206 @@ vitrine, à la demande de l'enseigne — pas dans l'application installée,
 ni dans l'administration. Le clic droit reste dans les champs de saisie.
 Ce n'est pas une sécurité : le code d'une page reste lisible par d'autres
 chemins, et rien de secret n'y figure. Banc : `banc-mise-en-ligne`.
+
+## Sécurité : la page fermée, le visiteur sans écriture, les origines, les limites, les alertes (4.9.0)
+
+Cinq corrections tirées de l'audit de sécurité du 08/12/2026 (points 3 à 7).
+
+**La page n'exécute que les programmes de BIZZOO** (point 3). Les quatre
+pages — vitrine, boutique, administration, personnel — portent une règle
+(`Content-Security-Policy`, dans une balise `<meta>` pour qu'elle vaille
+aussi dans l'application Android et l'iPhone) : les programmes viennent de
+BIZZOO, du pixel Meta (`connect.facebook.net`) et de KkiaPay
+(`cdn.kkiapay.me`), de nulle part ailleurs, et **aucun programme écrit
+dans la page** ne s'exécute. Un texte piégé qui parviendrait à s'afficher
+reste donc inerte. Pour cela : les programmes écrits dans les pages sont
+passés dans des fichiers (`vitrine/aiguillage.js`, `vitrine/sans-source.js`,
+`client/js/sans-source.js`) et les cinq `onclick="location.reload()"` sont
+devenus une marque `data-recharger` écoutée par `app.js`. **Ne jamais
+remettre un `<script>` sans `src` ni un `onclick=` dans une balise : il ne
+s'exécuterait pas.** Un nouveau site tiers (programme) s'ajoute à
+`script-src` dans les quatre pages. Le fichier `.htaccess` ajoute
+`frame-ancestors 'self'`. Banc : `tools/banc-page-fermee.mjs`.
+
+**Un visiteur lit, il n'écrit pas** (point 4). Supabase donne tous les
+droits au rôle `anon` ; seules les règles des tables l'arrêtaient. Le
+droit d'écrire lui est retiré sur toutes les tables de `public`, et sur
+celles à venir (`alter default privileges`). La lecture et les droits des
+comptes connectés ne changent pas ; aucune fonction n'est retirée.
+
+**Les fonctions du serveur ne répondent qu'aux pages de BIZZOO** (point 5).
+`supabase/functions/_partage/origines.ts` enveloppe les neuf fonctions
+appelées par un navigateur : l'origine admise reçoit la sienne (plus
+jamais `*`), une autre est refusée (403) avant tout travail. Admises :
+`https://www.bizzoomarket.com`, `https://bizzoomarket.com`,
+`https://appassets.androidx.dev` (Android), `https://hospiceantonio.github.io`
+(copie de secours), `null` (iPhone, pages lues dans ses fichiers),
+`http://localhost` et `http://127.0.0.1` (développement). Une adresse de
+plus : secret `ORIGINES_ADMISES`. Les appels sans origine (la base,
+FeexPay, les tâches) passent comme avant. Banc : `tools/eprouver-origines.sh`.
+
+**Les demandes sont limitées** (point 6). `trop_de_demandes(action)` compte
+les appels par compte, sinon par connexion (empreinte de l'adresse —
+l'adresse elle-même n'est écrite nulle part), sur une durée. Réglages dans
+`debit_reglage` : commande 60 / 10 min, code de réduction 60 / 10 min,
+suivi 600 / 10 min, signalement de paiement 60 / 10 min, contestation
+20 / 10 min, mesure de fréquentation 1 500 / 5 min. Au-delà : « Trop de
+demandes en peu de temps » (la mesure de fréquentation, elle, s'ignore
+sans erreur). Larges exprès : au Bénin, beaucoup de téléphones sortent
+par la même adresse de leur opérateur. Hors de l'API, rien n'est limité ;
+en cas de panne du compteur, on laisse passer. `verifier_code` n'est plus
+`stable` (elle compte). Les positions des livreurs ne sont pas limitées :
+elles sont gardées par leur jeton.
+
+**Le superadministrateur est alerté** (point 7). `alertes_securite` +
+notification « Sécurité : … » (lien `#/securite`) : limite de demandes
+atteinte (à la dernière demande permise — un refus annulerait
+l'écriture), code de connexion raté cinq fois, nouveau
+superadministrateur (avec le nom de celui qui l'a décidé). Une même
+alerte ne se répète pas dans l'heure. BIZZOO Admin → Statistiques →
+« Alertes de sécurité » (`admin/js/vues/securite.js`). Ménage chaque nuit
+(`securite-menage`) : compteurs d'un jour, alertes d'un an.
+
+- **Base** : `supabase/securite-visiteurs.sql`. Essais :
+  `supabase/tests/99z…z-securite-visiteurs.sql`.
+- **Fonctions à redéployer** : annoncer-live, code-connexion,
+  distance-route, feexpay, lieu, rh-messagerie, rh-mot-de-passe,
+  rh-reversement, tester-sms (toutes avec `_partage/origines.ts`).
+- **Bancs** : `tools/banc-page-fermee.mjs`, `tools/banc-alertes-securite.mjs`.
+- **Non faits ici** (audit, points 1, 2 et 8) : clé de signature de test
+  publique, longueur des mots de passe, ancienne clé Google.
+
+## L'application Android reçoit ses écrans du site, sans réinstallation (4.10.0)
+
+Jusqu'ici, les écrans (HTML, JavaScript, images) étaient enfermés dans
+l'APK : chaque correction demandait à chacun d'installer une nouvelle
+application. Le site, lui, était à jour dès la livraison. Désormais
+l'application va chercher ses écrans sur le site.
+
+**Comment.** À chaque ouverture (et toutes les six heures, application
+fermée, par WorkManager), l'application lit
+`https://www.bizzoomarket.com/client/maj.txt` (ou `/admin/maj.txt`) : le
+numéro de la livraison et, fichier par fichier, une empreinte sha-256.
+S'il y a plus récent que ce qu'elle a, elle télécharge **seulement les
+fichiers qui ont changé**, vérifie chaque empreinte, range le tout dans
+ses fichiers privés (`files/ecrans/v<numéro>`), et s'en sert **à
+l'ouverture suivante** — ou au retour après une demi-heure d'absence.
+L'adresse des pages reste `https://appassets.androidx.dev` : personne
+n'est déconnecté, le panier reste, et l'application s'ouvre toujours sans
+réseau.
+
+**Ce qui protège.** HTTPS vers le site seulement, sans redirection ; un
+seul fichier dont l'empreinte ne correspond pas, et rien n'est gardé ;
+les écrans neufs se posent d'un geste (jamais un mélange) ; des écrans
+qui ne démarrent pas trois ouvertures de suite sont écartés (la page fait
+signe par `AndroidPont.ecransVivants()`), et l'application revient à ceux
+qu'elle embarque ; après une vraie mise à jour de l'application, ce sont
+ses écrans embarqués qui valent.
+
+**Ce qui demande toujours une vraie mise à jour** : tout ce qui est écrit
+en Java — notifications, position du livreur en arrière-plan, un nouveau
+pont `AndroidPont`, une permission. Dans ce cas, **relever
+`android/coquille-min.txt`** au numéro de la livraison : les applications
+plus anciennes gardent leurs écrans au lieu d'en recevoir qu'elles ne
+savent pas servir.
+
+**Pour que ça marche à chaque livraison** : le `versionCode` de
+`android/app/build.gradle` monte (c'est le numéro de la liste), et **le
+zip du site est déposé sur l'hébergement** — c'est lui que lisent les
+téléphones. Tant que le zip n'est pas déposé, rien ne change pour eux.
+
+- `android/…/Ecrans.java` (la logique, sans rien d'Android),
+  `MiseAJourEcrans.java` (WorkManager), `MainActivity.java` (sert le
+  dossier rangé à la place des assets).
+- `android/liste-ecrans.js` écrit `maj.txt` : dans les assets
+  (`preparer-assets.js`) et dans le site (`tools/assembler-site.sh`).
+- Banc : `tools/eprouver-ecrans.sh` (faux site sur l'ordinateur).
+- Les applications 4.9.0 et plus anciennes n'ont pas ce mécanisme : il
+  leur faut installer la 4.10.0 une fois.
+- **L'iPhone aussi** : `ios/Sources/Ecrans.swift` est le jumeau
+  d'`Ecrans.java` (mêmes règles, même `maj.txt`). Les écrans rangés vont
+  dans « Application Support/ecrans » ; les pages restent lues en
+  fichiers, donc la session et le panier restent. Le numéro de
+  l'application est celui de la liste qu'elle embarque
+  (`tools/preparer-ios.py` l'écrit). `.github/workflows/ios.yml` compile
+  les deux applications et éprouve la logique sur une machine Apple
+  (`ios/essais/main.swift`) ; il ne signe ni ne publie rien — la
+  construction pour l'App Store reste à faire sur le Mac de l'équipe.
+
+## Le suivi des livreurs tient application fermée (4.11.0)
+
+**Le constat (12/12/2026).** Sur 65 livreurs « disponibles », 6 avaient
+donné une position dans l'heure. Sur 47 suivis ouverts, 10 s'étaient tus
+moins de 15 minutes après que le livreur avait quitté l'application,
+11 n'avaient jamais rien envoyé, 19 seulement avaient tenu plus de deux
+heures. 23 livreurs disponibles n'avaient aucun téléphone enregistré pour
+les notifications : en 7 jours, 259 alertes de course sur 876 étaient
+parties vers personne. Il fallait appeler les livreurs pour savoir où ils
+étaient — et pourquoi.
+
+**Les causes, dans le code.**
+- Dès qu'Android arrêtait le service de position (application balayée,
+  économie de batterie, téléphone rallumé), **le jeton était effacé** et
+  rien ne le relançait avant la prochaine ouverture de l'application.
+- L'alarme de réveil utilisait `PendingIntent.getService` : depuis
+  Android 8, elle réveille un service en marche mais **ne relance pas**
+  un service arrêté.
+- La page redemandait un jeton toutes les 10 minutes ; l'ancien n'avait
+  alors plus que 10 minutes à vivre. Si le nouveau n'atteignait pas le
+  service (page cachée, application fermée entre-temps), **le suivi
+  mourait dix minutes plus tard**.
+- Le jeton ne valait que 16 heures.
+- Notifications refusées et localisation éteinte ne se voyaient nulle part.
+
+**Ce qui change.**
+1. **Le service repart tout seul** (`ServiceSuiviPosition`) : le jeton
+   reste gardé tant que le livreur est disponible ; relance par l'alarme
+   (`getForegroundService`), quand l'application est balayée
+   (`onTaskRemoved`), au rallumage et après une mise à jour
+   (`RelanceSuivi`, `RECEIVE_BOOT_COMPLETED`), et sur tout message du
+   serveur (`ServiceNotifications`).
+2. **Le serveur réveille le suivi qui se tait** : toutes les 2 minutes
+   (`suivi-reveil`, pg_cron), `reveiller_suivis()` appelle la fonction
+   `reveiller-suivi` (à part de `envoyer-push`, exprès : une panne ici ne
+   touche pas aux alertes de course) ; celle-ci demande à la base
+   (`suivis_a_reveiller()`, clé de service) quels téléphones réveiller —
+   8 minutes au moins entre deux réveils, une heure si le livreur est muet
+   depuis plus de six heures — et leur envoie un message Firebase de
+   données seul (`type: reveil_suivi`, priorité haute) : rien ne s'affiche.
+   Android accepte qu'un message prioritaire relance un service de
+   localisation hors de l'écran, **à condition que la position soit permise
+   « Toujours »**.
+3. **Le jeton vaut 30 jours**, prolongé à chaque position reçue ; la page
+   n'en redemande plus tant que le service tourne ; page cachée, un jeton
+   neuf passe au service par `AndroidPont.majJetonSuivi` sans rien démarrer.
+4. **Un téléphone réglé avant « Disponible »** (`admin/js/vues/livraisons.js`) :
+   notifications, localisation allumée, position « Toujours », batterie
+   sans restriction. La carte rouge et le rappel (toutes les 10 minutes
+   désormais) nomment ce qui manque et mènent au réglage ; l'interrupteur
+   **refuse** de s'allumer tant qu'un point manque. Un livreur déjà
+   disponible n'est pas bloqué (« Plus tard ») : un téléphone qui refuse
+   un réglage ne doit pas empêcher de livrer.
+5. **L'état de chaque téléphone est visible** : le téléphone le déclare à
+   l'ouverture de « Mes courses » (`declarer_etat_telephone`, table
+   `telephones_livreurs` — la version, la marque, quatre oui/non, rien de
+   personnel). BIZZOO Admin → Livreurs l'écrit sous chaque livreur, et
+   dans la liste « à appeler » ; BIZZOO Personnel → « Localiser un
+   livreur » aussi (`rh_telephones_livreurs`). On y lit : bien réglé, à
+   régler (et quoi), utilise le site, sur iPhone, application ancienne,
+   jamais déclaré.
+
+**Ce que cela ne règle pas.** Certains téléphones (Tecno, Infinix, itel,
+Xiaomi…) « forcent l'arrêt » d'une application balayée : plus rien ne la
+réveille, pas même Firebase, tant qu'on ne l'a pas rouverte ou sortie de
+leur économie de batterie. Le point 4 est fait pour cela, et le point 5
+pour le voir. Sur le site et sur iPhone, il n'y a ni alerte ni position
+application fermée : l'écran le dit.
+
+- **Base** : `supabase/suivi-fiable.sql`. Essais :
+  `supabase/tests/99z…z-suivi-fiable.sql`.
+- **Fonction à déployer** : `reveiller-suivi` (avec `_partage/fcm.ts`),
+  sans vérification de jeton — rien ne vient de l'appel.
+- **Application** : il faut installer BIZZOO Admin 4.11.0 une fois
+  (`android/coquille-min.txt` passe à 144 : les écrans d'aujourd'hui
+  attendent ce pont).
+- **Bancs** : `tools/banc-telephone-livreur.mjs`, `tools/eprouver-reveil.sh`.

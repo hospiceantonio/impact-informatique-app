@@ -29,11 +29,13 @@
 
 import { configuration, envoyerSms, normaliserNumero } from "../_partage/sms.ts";
 
+import { sousOrigine } from "../_partage/origines.ts";
 const BASE = Deno.env.get("SUPABASE_URL") ?? "";
 const ANON = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
 
 const CORS = {
-  "Access-Control-Allow-Origin": "*",
+  // (4.9.0) L'origine est posée appel par appel (_partage/origines.ts) :
+  // la page de BIZZOO reçoit la sienne, une autre est refusée.
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
@@ -71,7 +73,7 @@ async function estSuper(jeton: string): Promise<boolean> {
   }
 }
 
-Deno.serve(async (requete) => {
+Deno.serve(sousOrigine(async (requete) => {
   /* Le back-office tourne dans un navigateur : sans réponse au contrôle
      préalable, il bloque tout SANS JAMAIS envoyer le POST, et l'appelant
      ne voit qu'une erreur réseau qui ne dit rien. Une fonction validée en
@@ -112,4 +114,4 @@ Deno.serve(async (requete) => {
     statut_http: envoi.statutHttp,
     reponse_passerelle: envoi.brut,
   }, envoi.ok ? 200 : 502);
-});
+}));

@@ -140,7 +140,11 @@ begin
   end if;
   jeton := replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '');
   insert into public.suivis_livreurs as s (profil_id, jeton_hash, expire_le, cree_le)
-  values (moi, encode(sha256(convert_to(jeton, 'UTF8')), 'hex'), now() + interval '16 hours', now())
+  -- (4.11.0) Trente jours, et non plus seize heures : un service qu'Android a
+  -- arrêté doit pouvoir repartir des jours plus tard sans que le livreur
+  -- rouvre l'application. Le jeton ne sert toujours qu'à écrire SA position,
+  -- et s'efface dès qu'il n'est plus disponible.
+  values (moi, encode(sha256(convert_to(jeton, 'UTF8')), 'hex'), now() + interval '30 days', now())
   on conflict (profil_id) do update
      set jeton_hash = excluded.jeton_hash, expire_le = excluded.expire_le, cree_le = now(),
          -- (3.70.0) L'ancien reste bon 10 minutes, s'il l'était encore.
@@ -151,7 +155,7 @@ begin
                             -- téléphone suit aussi. Une base d'avant ne le dit pas.
                             'disponible', coalesce((select p.disponible and not p.courses_bloquees
                                                       from public.profils p where p.id = moi), true),
-                            'expire_le', now() + interval '16 hours');
+                            'expire_le', now() + interval '30 days');
 end $$;
 
 /** La position d'un livreur en course, par son jeton de suivi. Répond

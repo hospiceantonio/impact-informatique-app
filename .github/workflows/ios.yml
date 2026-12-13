@@ -1,0 +1,51 @@
+# Vérifie que les applications iPhone se compilent, et éprouve la mise à
+# jour de leurs écrans depuis le site (ios/Sources/Ecrans.swift) sur une
+# vraie machine Apple. Ne signe rien, ne publie rien : la construction
+# pour l'App Store se fait sur le Mac de l'équipe.
+name: Vérifier les applications iPhone
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "ios/**"
+      - "tools/preparer-ios.py"
+      - "android/liste-ecrans.js"
+      - ".github/workflows/ios.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verifier:
+    runs-on: macos-latest
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v4
+
+      - name: Préparer le projet (écrans embarqués, liste, Xcode)
+        run: |
+          brew install xcodegen
+          python3 tools/preparer-ios.py
+          head -2 ios/Generated/client/maj.txt ios/Generated/admin/maj.txt
+
+      - name: Éprouver la mise à jour des écrans (faux site sur cette machine)
+        run: |
+          mkdir -p "$RUNNER_TEMP/site" "$RUNNER_TEMP/essai"
+          swiftc ios/Sources/Ecrans.swift ios/essais/main.swift -o "$RUNNER_TEMP/essai/essai"
+          (cd "$RUNNER_TEMP/site" && python3 -m http.server 5199 --bind 127.0.0.1 >/dev/null 2>&1 &)
+          sleep 2
+          "$RUNNER_TEMP/essai/essai" "$RUNNER_TEMP/site" "http://127.0.0.1:5199/" \
+            ios/Generated/client ios/Generated/admin
+
+      - name: Compiler BIZZOO et BIZZOO Admin (simulateur, sans signature)
+        run: |
+          for schema in Bizzoo BizzooAdmin; do
+            xcodebuild -project ios/Bizzoo.xcodeproj -scheme "$schema" \
+              -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+              -configuration Debug CODE_SIGNING_ALLOWED=NO build | tail -3
+          done

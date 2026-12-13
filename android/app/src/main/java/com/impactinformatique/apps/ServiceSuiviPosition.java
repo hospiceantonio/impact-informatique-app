@@ -54,6 +54,22 @@ import java.util.concurrent.RejectedExecutionException;
  * a donné : il ne tient pas la session du compte, et ce jeton ne permet
  * que cela. Quand la base répond « continuer : false » (plus de course),
  * ou refuse le jeton, il s'arrête de lui-même.
+ *
+ * (4.11.0) IL REPART TOUT SEUL. Jusqu'ici, dès qu'Android l'arrêtait — le
+ * livreur balaie l'application, le téléphone économise sa batterie, il
+ * redémarre —, le suivi était perdu jusqu'à la prochaine ouverture : le
+ * jeton était effacé, et rien ne le relançait. Désormais le jeton RESTE
+ * gardé tant que le livreur n'a pas dit « je ne suis plus disponible » (ou
+ * que la base ne l'a pas dit), et le service est relancé :
+ *   — par son alarme, toutes les 3 minutes ;
+ *   — quand l'application est balayée des applications récentes ;
+ *   — au rallumage du téléphone et après une mise à jour (RelanceSuivi) ;
+ *   — par un signal silencieux du serveur, quand un livreur disponible ne
+ *     donne plus de position (ServiceNotifications) — et par toute
+ *     notification reçue.
+ * Android n'accepte ces relances hors de l'écran que si le livreur a donné
+ * la position « Toujours » et sorti l'application de l'économie de
+ * batterie : l'écran des courses l'exige avant « Disponible ».
  */
 public class ServiceSuiviPosition extends Service implements LocationListener {
 
@@ -87,6 +103,9 @@ public class ServiceSuiviPosition extends Service implements LocationListener {
     static volatile boolean actif = false;
     /* Le jeton avec lequel il tourne : la page vérifie que c'est le sien. */
     static volatile String jetonActuel = "";
+    /* (4.11.0) Le service en marche, pour lui passer un jeton neuf sans le
+       relancer (la page, même cachée, peut ainsi le lui donner). */
+    private static volatile ServiceSuiviPosition courant;
     private volatile boolean detruit = false;
     private volatile boolean arrete = false;
     /* (3.70.0) En course (rythme serré) ou libre et disponible (rythme lâche). */
@@ -104,16 +123,55 @@ public class ServiceSuiviPosition extends Service implements LocationListener {
         else contexte.startService(intention);
     }
 
+    /**
+     * (4.11.0) La page a obtenu un jeton neuf : on le garde, et le service
+     * en marche s'en sert aussitôt — sans démarrage, donc même page cachée.
+     */
+    static void changerJeton(Context contexte, String nouveau) {
+        if (nouveau == null || nouveau.isEmpty()) return;
+        SharedPreferences prefs = contexte.getSharedPreferences(PREFERENCES, MODE_PRIVATE);
+        if (prefs.getString(EXTRA_URL, "").isEmpty()) return;   // rien n'a jamais été demandé
+        prefs.edit().putString(EXTRA_JETON, nouveau).apply();
+        ServiceSuiviPosition service = courant;
+        if (service != null) {
+            service.jeton = nouveau;
+            jetonActuel = nouveau;
+        }
+    }
+
+    /** (4.11.0) Un suivi est-il demandé (le livreur est disponible ou en course) ? */
+    static boolean voulu(Context contexte) {
+        SharedPreferences prefs = contexte.getSharedPreferences(PREFERENCES, MODE_PRIVATE);
+        return !prefs.getString(EXTRA_JETON, "").isEmpty() && !prefs.getString(EXTRA_URL, "").isEmpty();
+    }
+
+    /**
+     * (4.11.0) Relancer un suivi qu'Android a arrêté : au rallumage, sur un
+     * signal du serveur, sur une notification. Sans effet s'il tourne, ou si
+     * rien n'est demandé. Android peut refuser hors de l'écran : on ne perd
+     * alors rien, la prochaine occasion réessaiera.
+     */
+    static void relancer(Context contexte) {
+        if (actif || !voulu(contexte)) return;
+        /* Hors de l'écran, Android n'accepte un service de localisation que
+           si la position est permise « Toujours » : sans elle, inutile
+           d'essayer — l'écran des courses la réclame au livreur. */
+        if (!MainActivity.auPremierPlan && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                && contexte.checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                    != PackageManager.PERMISSION_GRANTED) return;
+        try {
+            Intent intention = new Intent(contexte, ServiceSuiviPosition.class).setAction(ACTION_REVEIL);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) contexte.startForegroundService(intention);
+            else contexte.startService(intention);
+        } catch (Exception e) { /* refusé hors de l'écran : la prochaine fois */ }
+    }
+
     static void arreter(Context contexte) {
         contexte.getSharedPreferences(PREFERENCES, MODE_PRIVATE).edit().clear().apply();
         /* (3.70.0) Le réveil programmé ne doit pas le relancer. */
         AlarmManager alarmes = (AlarmManager) contexte.getSystemService(Context.ALARM_SERVICE);
         if (alarmes != null) {
-            Intent reveil = new Intent(contexte, ServiceSuiviPosition.class);
-            reveil.setAction(ACTION_REVEIL);
-            int drapeaux = PendingIntent.FLAG_UPDATE_CURRENT
-                    | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0);
-            try { alarmes.cancel(PendingIntent.getService(contexte, NUMERO, reveil, drapeaux)); } catch (Exception e) { /* vide */ }
+            try { alarmes.cancel(intentionReveil(contexte)); } catch (Exception e) { /* vide */ }
         }
         contexte.stopService(new Intent(contexte, ServiceSuiviPosition.class));
     }
@@ -144,8 +202,14 @@ public class ServiceSuiviPosition extends Service implements LocationListener {
             cle = prefs.getString(EXTRA_CLE, "");
             jeton = prefs.getString(EXTRA_JETON, "");
         }
-        if (url == null || url.isEmpty() || jeton == null || jeton.isEmpty() || !positionPermise()) {
-            arreterTout(false);
+        if (url == null || url.isEmpty() || jeton == null || jeton.isEmpty()) {
+            arreterTout(false, true);
+            return START_NOT_STICKY;
+        }
+        if (!positionPermise()) {
+            /* (4.11.0) La permission a été retirée : on ne peut rien suivre,
+               mais le jeton reste — elle rendue, le suivi repartira. */
+            arreterTout(relance, false);
             return START_NOT_STICKY;
         }
         try {
@@ -156,12 +220,14 @@ public class ServiceSuiviPosition extends Service implements LocationListener {
             }
         } catch (Exception e) {
             /* Android refuse un service de localisation lancé hors de
-               l'écran : il repartira à la prochaine ouverture des courses —
-               et le livreur en est prévenu, s'il ne l'a pas lancé lui-même. */
-            arreterTout(relance);
+               l'écran : le livreur en est prévenu, s'il ne l'a pas lancé
+               lui-même. (4.11.0) Le jeton reste gardé : le prochain signal
+               du serveur, ou la prochaine ouverture, le relancera. */
+            arreterTout(relance, false);
             return START_NOT_STICKY;
         }
         actif = true;
+        courant = this;
         jetonActuel = jeton;
         NotificationManager gestionnaire = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (gestionnaire != null) gestionnaire.cancel(NUMERO_INTERRUPTION);
@@ -201,7 +267,7 @@ public class ServiceSuiviPosition extends Service implements LocationListener {
             }
             plusRecente();
         } catch (SecurityException e) {
-            arreterTout(true);
+            arreterTout(true, false);
             return;
         }
         horloge.removeCallbacksAndMessages(null);
@@ -242,11 +308,46 @@ public class ServiceSuiviPosition extends Service implements LocationListener {
     }
 
     private PendingIntent intentionReveil() {
-        Intent reveil = new Intent(this, ServiceSuiviPosition.class);
+        return intentionReveil(this);
+    }
+
+    /* (4.11.0) « getForegroundService » : depuis Android 8, une alarme ne
+       peut pas démarrer un service ordinaire quand l'application est
+       fermée — l'alarme réveillait bien un service en marche, mais ne
+       relançait jamais un service arrêté. */
+    private static PendingIntent intentionReveil(Context contexte) {
+        Intent reveil = new Intent(contexte, ServiceSuiviPosition.class);
         reveil.setAction(ACTION_REVEIL);
         int drapeaux = PendingIntent.FLAG_UPDATE_CURRENT
                 | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0);
-        return PendingIntent.getService(this, NUMERO, reveil, drapeaux);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            return PendingIntent.getForegroundService(contexte, NUMERO, reveil, drapeaux);
+        }
+        return PendingIntent.getService(contexte, NUMERO, reveil, drapeaux);
+    }
+
+    /** (4.11.0) Une alarme proche, pour repartir après un arrêt par Android. */
+    private static void programmerRelance(Context contexte, long dansMs) {
+        if (!voulu(contexte)) return;
+        AlarmManager alarmes = (AlarmManager) contexte.getSystemService(Context.ALARM_SERVICE);
+        if (alarmes == null) return;
+        long quand = SystemClock.elapsedRealtime() + dansMs;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                alarmes.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, quand, intentionReveil(contexte));
+            } else {
+                alarmes.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, quand, intentionReveil(contexte));
+            }
+        } catch (Exception e) { /* le signal du serveur reste */ }
+    }
+
+    /* (4.11.0) LE LIVREUR BALAIE L'APPLICATION des applications récentes :
+       sur bien des téléphones, le service part avec elle. On demande à
+       repartir dans quelques secondes. */
+    @Override
+    public void onTaskRemoved(Intent intention) {
+        if (!arrete) programmerRelance(getApplicationContext(), 5_000);
+        super.onTaskRemoved(intention);
     }
 
     private void annulerReveil() {
@@ -378,10 +479,12 @@ public class ServiceSuiviPosition extends Service implements LocationListener {
                     horloge.post(() -> { changerDeRythme(true); envoyer(position); });
                     return;
                 }
-                if (statut >= 400 && statut < 500) {
+                if (statut == 401 || statut == 403) {
                     /* Jeton expiré ou refusé : la page en redonnera un. Le
-                       livreur le sait : sans cela, il se croirait disponible. */
-                    horloge.post(() -> { if (jetonEnvoye.equals(jeton)) arreterTout(true); });
+                       livreur le sait : sans cela, il se croirait disponible.
+                       (4.11.0) Seul ce refus-là fait oublier le jeton : une
+                       autre erreur (base occupée, limite) ne coupe rien. */
+                    horloge.post(() -> { if (jetonEnvoye.equals(jeton)) arreterTout(true, true); });
                     return;
                 }
                 if (statut >= 200 && statut < 300) {
@@ -391,7 +494,7 @@ public class ServiceSuiviPosition extends Service implements LocationListener {
                         reponse = lecteur.hasNext() ? lecteur.next() : "";
                     }
                     if (reponse.contains("\"continuer\": false") || reponse.contains("\"continuer\":false")) {
-                        horloge.post(() -> { if (jetonEnvoye.equals(jeton)) arreterTout(false); });
+                        horloge.post(() -> { if (jetonEnvoye.equals(jeton)) arreterTout(false, true); });
                         return;
                     }
                     /* (3.70.0) En course, ou libre : le rythme et la notification suivent. */
@@ -477,22 +580,25 @@ public class ServiceSuiviPosition extends Service implements LocationListener {
                 .build());
     }
 
-    private void arreterTout() {
-        arreterTout(false);
-    }
-
-    private void arreterTout(boolean prevenir) {
+    /**
+     * (4.11.0) « oublier » : le suivi n'est plus demandé (le livreur n'est
+     * plus disponible, la base refuse le jeton) — le jeton s'efface, plus
+     * rien ne relancera. Sinon c'est Android qui empêche : le jeton reste,
+     * et le suivi repartira à la première occasion.
+     */
+    private void arreterTout(boolean prevenir, boolean oublier) {
         if (detruit || arrete) return;
         arrete = true;
         actif = false;
         jetonActuel = "";
+        if (courant == this) courant = null;
         annulerReveil();
         if (prevenir) prevenirInterruption();
         horloge.removeCallbacksAndMessages(null);
         if (localisation != null) {
             try { localisation.removeUpdates(this); } catch (Exception e) { /* vide */ }
         }
-        getSharedPreferences(PREFERENCES, MODE_PRIVATE).edit().clear().apply();
+        if (oublier) getSharedPreferences(PREFERENCES, MODE_PRIVATE).edit().clear().apply();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) stopForeground(STOP_FOREGROUND_REMOVE);
         else stopForeground(true);
         stopSelf();
@@ -500,7 +606,14 @@ public class ServiceSuiviPosition extends Service implements LocationListener {
 
     @Override
     public void onDestroy() {
-        if (!arrete) { actif = false; jetonActuel = ""; annulerReveil(); }
+        if (!arrete) {
+            /* (4.11.0) Android détruit le service sans qu'on l'ait demandé :
+               l'alarme n'est plus annulée, elle le relancera. */
+            actif = false;
+            jetonActuel = "";
+            programmerRelance(getApplicationContext(), 30_000);
+        }
+        if (courant == this) courant = null;
         detruit = true;
         horloge.removeCallbacksAndMessages(null);
         NotificationManager gestionnaire = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);

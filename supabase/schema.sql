@@ -5670,6 +5670,11 @@ declare
   pourquoi text := left(trim(coalesce(motif, '')), 300);
   e        record;
 begin
+  -- (4.9.0) La limite de demandes (supabase/securite-visiteurs.sql).
+  if public.trop_de_demandes('contester_encaissement') then
+    raise exception 'Trop de demandes en peu de temps. Patientez quelques minutes, puis réessayez.'
+      using errcode = 'P0001';
+  end if;
   if not (public.ma_commande(commande)
           or exists (select 1 from public.commandes c
                       where c.id = commande and not c.compte_supprime
@@ -6377,7 +6382,7 @@ revoke all on function public.remise_du_code(text, bigint, bigint, uuid, text)
 -- prix BIZZOO ne sort toujours pas.
 create or replace function public.verifier_code(brut text, articles jsonb)
 returns jsonb
-language plpgsql stable security definer set search_path = public as $$
+language plpgsql security definer set search_path = public as $$
 declare
   article    jsonb;
   qte        int;
@@ -6391,6 +6396,11 @@ declare
   marge      bigint := 0;
   moi        uuid := auth.uid();
 begin
+  -- (4.9.0) La limite de demandes (supabase/securite-visiteurs.sql).
+  if public.trop_de_demandes('verifier_code') then
+    raise exception 'Trop de demandes en peu de temps. Patientez quelques minutes, puis réessayez.'
+      using errcode = 'P0001';
+  end if;
   if articles is null or jsonb_typeof(articles) <> 'array' then
     return jsonb_build_object('ok', false, 'remise', 0, 'raison', 'Panier vide.');
   end if;
@@ -6584,6 +6594,11 @@ declare
                           then nullif(current_setting('bizzoo.frais_saisis', true), '')::bigint end;
   vehic    text;
 begin
+  -- (4.9.0) La limite de demandes (supabase/securite-visiteurs.sql).
+  if public.trop_de_demandes('creer_commande') then
+    raise exception 'Trop de demandes en peu de temps. Patientez quelques minutes, puis réessayez.'
+      using errcode = 'P0001';
+  end if;
   -- Des frais saisis valent une livraison « au kilomètre » sans kilomètre :
   -- un seul frais pour la commande, un seul livreur, payé en ligne — et le
   -- livreur en touche sa part comme d'habitude.
@@ -7012,6 +7027,11 @@ returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare c public.commandes%rowtype;
 begin
+  -- (4.9.0) La limite de demandes (supabase/securite-visiteurs.sql).
+  if public.trop_de_demandes('suivre_commande') then
+    raise exception 'Trop de demandes en peu de temps. Patientez quelques minutes, puis réessayez.'
+      using errcode = 'P0001';
+  end if;
   select * into c from public.commandes
    where id = cible
      and not compte_supprime
@@ -7073,6 +7093,11 @@ create or replace function public.signaler_transaction(cible text, transaction t
 returns void
 language plpgsql security definer set search_path = public as $$
 begin
+  -- (4.9.0) La limite de demandes (supabase/securite-visiteurs.sql).
+  if public.trop_de_demandes('signaler_transaction') then
+    raise exception 'Trop de demandes en peu de temps. Patientez quelques minutes, puis réessayez.'
+      using errcode = 'P0001';
+  end if;
   -- C'est la base qui écrit, au nom d'un client qui n'est pas connecté :
   -- le verrou de « commandes » doit la reconnaître, sinon l'indice se
   -- perdrait en silence et la boutique n'aurait rien à chercher.
@@ -12170,6 +12195,15 @@ begin
        set essais = essais + 1,
            etat = case when essais + 1 >= 5 then 'epuise' else etat end
      where id = c.id;
+    -- (4.9.0) Cinq codes faux de suite : quelqu'un a le mot de passe
+    -- de ce compte, mais pas son téléphone. Le superadministrateur
+    -- l'apprend.
+    if c.essais + 1 >= 5 then
+      perform public.alerter_securite('code_faux', qui::text,
+        'Sécurité : code de connexion raté cinq fois',
+        'Le mot de passe du compte ' || coalesce((select nullif(p.email, '') from public.profils p where p.id = qui), 'de l''équipe')
+          || ' a été donné correctement, puis le code reçu par SMS a été raté cinq fois. Si ce n''est pas lui, changez son mot de passe.');
+    end if;
     return jsonb_build_object('ok', false, 'raison', 'code_faux',
       'restants', greatest(0, 4 - c.essais));
   end if;
@@ -17667,7 +17701,11 @@ begin
   end if;
   jeton := replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '');
   insert into public.suivis_livreurs as s (profil_id, jeton_hash, expire_le, cree_le)
-  values (moi, encode(sha256(convert_to(jeton, 'UTF8')), 'hex'), now() + interval '16 hours', now())
+  -- (4.11.0) Trente jours, et non plus seize heures : un service qu'Android a
+  -- arrêté doit pouvoir repartir des jours plus tard sans que le livreur
+  -- rouvre l'application. Le jeton ne sert toujours qu'à écrire SA position,
+  -- et s'efface dès qu'il n'est plus disponible.
+  values (moi, encode(sha256(convert_to(jeton, 'UTF8')), 'hex'), now() + interval '30 days', now())
   on conflict (profil_id) do update
      set jeton_hash = excluded.jeton_hash, expire_le = excluded.expire_le, cree_le = now(),
          -- (3.70.0) L'ancien reste bon 10 minutes, s'il l'était encore.
@@ -17678,7 +17716,7 @@ begin
                             -- téléphone suit aussi. Une base d'avant ne le dit pas.
                             'disponible', coalesce((select p.disponible and not p.courses_bloquees
                                                       from public.profils p where p.id = moi), true),
-                            'expire_le', now() + interval '16 hours');
+                            'expire_le', now() + interval '30 days');
 end $$;
 
 /** La position d'un livreur en course, par son jeton de suivi. Répond
@@ -25023,10 +25061,10 @@ begin
     return jsonb_build_object('continuer', false, 'en_course', false);
   end if;
   -- APPLICATION FERMÉE DES JOURS DURANT : tant que le téléphone se manifeste,
-  -- le jeton ne meurt pas (16 heures après le dernier signe ; une écriture
-  -- par heure au plus).
-  update public.suivis_livreurs set expire_le = now() + interval '16 hours'
-   where profil_id = qui and expire_le < now() + interval '15 hours';
+  -- le jeton ne meurt pas ((4.11.0) trente jours après le dernier signe ;
+  -- une écriture par jour au plus).
+  update public.suivis_livreurs set expire_le = now() + interval '30 days'
+   where profil_id = qui and expire_le < now() + interval '29 days';
   -- (3.75.0) La localisation du téléphone : coupée, ou revenue. Retenu
   -- aussitôt, sans attendre une position valable.
   if localisation is not null then
@@ -26329,6 +26367,9 @@ declare
   e int := greatest(0, least(coalesce(des_ecrans, 0), 20));
   deja int;
 begin
+  -- (4.9.0) Au-delà de la limite, la visite ne se note plus — sans
+  -- erreur : la boutique ne doit rien en voir.
+  if public.trop_de_demandes('noter_visite') then return; end if;
   if le_visiteur is null or la_session is null
      or le_visiteur ~ '[^a-z0-9]' or length(le_visiteur) not between 12 and 40
      or la_session ~ '[^a-z0-9]' or length(la_session) not between 12 and 40 then
@@ -26463,3 +26504,381 @@ begin
 end $$;
 revoke all on function public.regler_cle_cartes(text) from public, anon;
 grant execute on function public.regler_cle_cartes(text) to authenticated;
+
+-- =========================================================
+-- BIZZOO 4.9.0 — La sécurité des visiteurs : un visiteur n'écrit pas,
+-- les demandes sont limitées, le superadministrateur est alerté
+-- (supabase/securite-visiteurs.sql)
+-- =========================================================
+-- ---------- (4.9.0) 1. Un visiteur lit, il n'écrit pas ----------
+-- UNE BASE SUPABASE DONNE TOUT PAR DÉFAUT, même au visiteur sans compte :
+-- seules les règles de chaque table l'arrêtaient. Aucune ne le laisse
+-- écrire — tout ce qu'un visiteur écrit passe par une fonction (commander,
+-- noter sa visite). On retire donc le droit lui-même : deux verrous au
+-- lieu d'un. La lecture ne change pas, ni rien pour les comptes connectés.
+revoke insert, update, delete, truncate, references, trigger
+  on all tables in schema public from anon;
+alter default privileges in schema public
+  revoke insert, update, delete, truncate, references, trigger on tables from anon;
+
+-- ---------- (4.9.0) 2. Les alertes de sécurité ----------
+-- Ce qui sort de l'ordinaire s'écrit ici et prévient le
+-- superadministrateur : une limite de demandes atteinte, un code de
+-- connexion raté cinq fois, un nouveau superadministrateur. Une même
+-- alerte ne se répète pas dans l'heure.
+create table if not exists public.alertes_securite (
+  id      bigserial primary key,
+  cree_le timestamptz not null default now(),
+  genre   text not null,
+  cle     text not null default '',
+  titre   text not null default '',
+  detail  text not null default ''
+);
+create index if not exists alertes_securite_recentes
+  on public.alertes_securite (genre, cle, cree_le desc);
+alter table public.alertes_securite enable row level security;
+revoke all on public.alertes_securite from public, anon, authenticated;
+revoke all on sequence public.alertes_securite_id_seq from public, anon, authenticated;
+
+-- UNE ALERTE NE FAIT JAMAIS ÉCHOUER CE QU'ELLE SURVEILLE : si elle ne
+-- peut pas s'écrire, l'action continue.
+create or replace function public.alerter_securite(
+  le_genre text, la_cle text, le_titre text, le_detail text)
+returns boolean
+language plpgsql security definer set search_path = public as $$
+begin
+  if exists (select 1 from public.alertes_securite a
+              where a.genre = le_genre and a.cle = coalesce(la_cle, '')
+                and a.cree_le > now() - interval '1 hour') then
+    return false;
+  end if;
+  insert into public.alertes_securite (genre, cle, titre, detail)
+  values (le_genre, coalesce(la_cle, ''), left(coalesce(le_titre, ''), 120), left(coalesce(le_detail, ''), 500));
+  perform public.notifier(public.les_superadmins(), 'alerte_securite',
+    left(coalesce(le_titre, ''), 120), left(coalesce(le_detail, ''), 500), '#/securite', null, null, true);
+  return true;
+exception when others then
+  return false;
+end $$;
+revoke all on function public.alerter_securite(text, text, text, text) from public, anon, authenticated;
+
+-- Le superadministrateur les relit (BIZZOO Admin → Statistiques →
+-- « Alertes de sécurité »).
+create or replace function public.alertes_securite_recentes()
+returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if auth.uid() is null or not public.est_super() then
+    raise exception 'Les alertes de sécurité sont réservées au superadministrateur.' using errcode = 'P0001';
+  end if;
+  return coalesce((
+    select jsonb_agg(jsonb_build_object('id', x.id, 'cree_le', x.cree_le, 'genre', x.genre,
+                                        'titre', x.titre, 'detail', x.detail) order by x.cree_le desc)
+      from (select * from public.alertes_securite a order by a.cree_le desc limit 200) x), '[]'::jsonb);
+end $$;
+revoke all on function public.alertes_securite_recentes() from public, anon;
+grant execute on function public.alertes_securite_recentes() to authenticated;
+
+-- ---------- (4.9.0) 3. La limite de demandes ----------
+-- Combien de fois une même connexion (ou un même compte) peut appeler
+-- une fonction ouverte à tous, sur une durée. Larges : au Bénin, des
+-- dizaines de téléphones sortent par la même adresse de leur opérateur.
+-- Un client ordinaire n'en approche pas ; un programme qui martèle, si.
+-- Les nombres se règlent ici, sans toucher aux fonctions.
+create table if not exists public.debit_reglage (
+  action   text primary key,
+  maxi     int not null check (maxi > 0),
+  secondes int not null check (secondes between 10 and 86400),
+  nom      text not null default ''
+);
+insert into public.debit_reglage (action, maxi, secondes, nom) values
+  ('noter_visite',           1500, 300, 'mesure de fréquentation'),
+  ('creer_commande',           60, 600, 'commande'),
+  ('verifier_code',            60, 600, 'essai de code de réduction'),
+  ('suivre_commande',         600, 600, 'suivi de commande'),
+  ('signaler_transaction',     60, 600, 'signalement de paiement'),
+  ('contester_encaissement',   20, 600, 'contestation d''encaissement')
+on conflict (action) do nothing;
+
+-- Les compteurs. L'adresse n'y est jamais écrite : seulement son
+-- empreinte, qui ne permet pas de la retrouver.
+create table if not exists public.debits (
+  action  text not null,
+  cle     text not null,
+  fenetre timestamptz not null,
+  appels  int not null default 0,
+  primary key (action, cle, fenetre)
+);
+alter table public.debit_reglage enable row level security;
+alter table public.debits enable row level security;
+revoke all on public.debit_reglage, public.debits from public, anon, authenticated;
+
+-- Qui appelle : le compte s'il y en a un, sinon l'adresse de la
+-- connexion telle que la donne l'hébergeur. Hors de l'API (la base
+-- elle-même, une tâche programmée) : personne, et rien n'est limité.
+create or replace function public.appelant()
+returns text
+language plpgsql stable security definer set search_path = public as $$
+declare
+  h  json;
+  ip text;
+begin
+  h := nullif(current_setting('request.headers', true), '')::json;
+  if h is null then return null; end if;
+  if auth.uid() is not null then return 'c:' || auth.uid()::text; end if;
+  ip := coalesce(nullif(btrim(h ->> 'cf-connecting-ip'), ''),
+                 nullif(btrim(h ->> 'x-real-ip'), ''),
+                 nullif(btrim(split_part(coalesce(h ->> 'x-forwarded-for', ''), ',', 1)), ''));
+  if ip is null then return null; end if;
+  return 'a:' || md5('bizzoo-debit:' || ip);
+exception when others then
+  return null;
+end $$;
+revoke all on function public.appelant() from public, anon, authenticated;
+
+-- « Vrai » : la limite est dépassée, la fonction qui demande refuse.
+-- À la dernière demande permise, le superadministrateur est prévenu —
+-- à ce moment-là et pas au refus, parce qu'un refus annule tout ce qui
+-- s'est écrit avec lui. EN CAS DE PANNE ICI, ON LAISSE PASSER : une
+-- protection ne doit pas fermer la boutique.
+create or replace function public.trop_de_demandes(l_action text)
+returns boolean
+language plpgsql security definer set search_path = public as $$
+declare
+  -- Des variables simples, pas « %rowtype » : un fichier plus ancien,
+  -- collé seul, doit pouvoir poser cette fonction sans la table.
+  r_maxi int;
+  r_secondes int;
+  r_nom text;
+  qui   text;
+  debut timestamptz;
+  n     int;
+  de    text;
+begin
+  select g.maxi, g.secondes, g.nom into r_maxi, r_secondes, r_nom
+    from public.debit_reglage g where g.action = l_action;
+  if not found then return false; end if;
+  qui := public.appelant();
+  if qui is null then return false; end if;
+  debut := to_timestamp(floor(extract(epoch from clock_timestamp()) / r_secondes) * r_secondes);
+  insert into public.debits as d (action, cle, fenetre, appels)
+  values (l_action, qui, debut, 1)
+  on conflict (action, cle, fenetre) do update set appels = d.appels + 1
+  returning d.appels into n;
+  if n = r_maxi then
+    de := case when left(qui, 2) = 'c:'
+               then coalesce((select 'le compte ' || p.email from public.profils p
+                               where p.id::text = substr(qui, 3) and p.email <> ''), 'un même compte client')
+               else 'une même connexion' end;
+    perform public.alerter_securite('debit', l_action || ':' || qui,
+      'Sécurité : limite de demandes atteinte',
+      r_maxi || ' demandes « ' || coalesce(nullif(r_nom, ''), l_action) || ' » en '
+        || case when r_secondes % 60 = 0 then (r_secondes / 60) || ' min' else r_secondes || ' s' end
+        || ' depuis ' || de || '. Les suivantes sont refusées jusqu''à la fin de cette durée.');
+  end if;
+  return n > r_maxi;
+exception when others then
+  return false;
+end $$;
+revoke all on function public.trop_de_demandes(text) from public, anon, authenticated;
+
+-- Le ménage : les compteurs de la veille ne servent plus ; les alertes
+-- se gardent un an.
+create or replace function public.menage_securite() returns void
+language sql security definer set search_path = public as $$
+  delete from public.debits where fenetre < now() - interval '1 day';
+  delete from public.alertes_securite where cree_le < now() - interval '1 year';
+$$;
+revoke all on function public.menage_securite() from public, anon, authenticated;
+do $$
+begin
+  if exists (select 1 from pg_extension where extname = 'pg_cron') then
+    perform cron.schedule('securite-menage', '17 3 * * *', 'select public.menage_securite()');
+  end if;
+end $$;
+
+-- ---------- (4.9.0) 4. Un nouveau superadministrateur ----------
+-- Le compte qui peut tout : chaque fois qu'il s'en crée un, les autres
+-- l'apprennent — avec le nom de celui qui l'a décidé.
+create or replace function public.alerter_nouveau_super() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare par text;
+begin
+  if new.role = 'superadministrateur'
+     and (tg_op = 'INSERT' or old.role is distinct from new.role) then
+    par := coalesce((select p.email from public.profils p where p.id = auth.uid() and p.email <> ''),
+                    'la base, directement');
+    perform public.alerter_securite('superadmin', new.id::text,
+      'Sécurité : nouveau superadministrateur',
+      coalesce(nullif(new.email, ''), 'Un compte') || ' est maintenant superadministrateur. Décidé par : '
+        || par || '. Si ce n''est pas voulu, retirez-lui ce rôle dans Comptes.');
+  end if;
+  return new;
+end $$;
+revoke all on function public.alerter_nouveau_super() from public, anon, authenticated;
+drop trigger if exists profils_alerte_super on public.profils;
+create trigger profils_alerte_super
+  after insert or update of role on public.profils
+  for each row execute function public.alerter_nouveau_super();
+
+-- =========================================================
+-- BIZZOO 4.11.0 — Le suivi des livreurs tient application fermée : un
+-- jeton de trente jours, l'état de chaque téléphone, et le réveil par le
+-- serveur (supabase/suivi-fiable.sql)
+-- =========================================================
+
+-- ---------- (4.11.0) 1. L'état du téléphone de chaque livreur ----------
+-- « Pourquoi sa position n'arrive pas ? » Jusqu'ici il fallait l'appeler.
+-- BIZZOO Admin déclare désormais, à l'ouverture de « Mes courses », ce que
+-- le téléphone permet : la version de l'application, les notifications, la
+-- position (« toujours » ou non), la batterie, la localisation. Rien de
+-- personnel — quatre oui/non, une version, une marque.
+create table if not exists public.telephones_livreurs (
+  profil_id  uuid primary key references public.profils(id) on delete cascade,
+  etat       jsonb not null default '{}'::jsonb,
+  declare_le timestamptz not null default now()
+);
+alter table public.telephones_livreurs enable row level security;
+-- Qui voit la position d'un livreur voit l'état de son téléphone.
+drop policy if exists "telephones livreurs lecture" on public.telephones_livreurs;
+create policy "telephones livreurs lecture" on public.telephones_livreurs
+  for select to authenticated
+  using (profil_id = auth.uid()
+         or public.est_super()
+         or public.est_admin_bizzoo()
+         or exists (select 1 from public.profils p
+                     where p.id = telephones_livreurs.profil_id
+                       and public.administre(p.boutique_id)));
+revoke all on public.telephones_livreurs from public, anon, authenticated;
+grant select on public.telephones_livreurs to authenticated;
+
+-- Le livreur déclare le sien. Rien n'est cru tel quel : chaque valeur est
+-- relue, bornée, et ce qui n'est pas attendu est ignoré.
+create or replace function public.declarer_etat_telephone(etat jsonb)
+returns boolean
+language plpgsql security definer set search_path = public as $$
+declare
+  moi uuid := auth.uid();
+  e   jsonb := coalesce(etat, '{}'::jsonb);
+  propre jsonb;
+begin
+  if moi is null or not public.est_livreur() or jsonb_typeof(e) <> 'object' then return false; end if;
+  propre := jsonb_strip_nulls(jsonb_build_object(
+    'plateforme', case when e ->> 'plateforme' in ('android', 'ios', 'web') then e ->> 'plateforme' else 'web' end,
+    'application', nullif(left(regexp_replace(coalesce(e ->> 'application', ''), '[^0-9A-Za-z._-]', '', 'g'), 20), ''),
+    'code', case when e ->> 'code' ~ '\A[0-9]{1,6}\Z' then (e ->> 'code')::int end,
+    'ecrans', case when e ->> 'ecrans' ~ '\A[0-9]{1,6}\Z' then (e ->> 'ecrans')::int end,
+    'android', case when e ->> 'android' ~ '\A[0-9]{1,3}\Z' then (e ->> 'android')::int end,
+    'marque', nullif(left(regexp_replace(coalesce(e ->> 'marque', ''), '[^0-9A-Za-z ._-]', '', 'g'), 40), ''),
+    'modele', nullif(left(regexp_replace(coalesce(e ->> 'modele', ''), '[^0-9A-Za-z ._()+-]', '', 'g'), 60), ''),
+    'notifications', case when jsonb_typeof(e -> 'notifications') = 'boolean' then (e -> 'notifications')::boolean end,
+    'position', case when e ->> 'position' in ('aucune', 'utilisation', 'toujours') then e ->> 'position' end,
+    'batterie', case when jsonb_typeof(e -> 'batterie') = 'boolean' then (e -> 'batterie')::boolean end,
+    'localisation', case when jsonb_typeof(e -> 'localisation') = 'boolean' then (e -> 'localisation')::boolean end,
+    'suivi', case when jsonb_typeof(e -> 'suivi') = 'boolean' then (e -> 'suivi')::boolean end,
+    'push', case when jsonb_typeof(e -> 'push') = 'boolean' then (e -> 'push')::boolean end));
+  insert into public.telephones_livreurs as t (profil_id, etat, declare_le)
+  values (moi, propre, now())
+  on conflict (profil_id) do update set etat = excluded.etat, declare_le = now();
+  return true;
+end $$;
+revoke all on function public.declarer_etat_telephone(jsonb) from public, anon;
+grant execute on function public.declarer_etat_telephone(jsonb) to authenticated;
+
+-- BIZZOO Personnel (« Localiser un livreur ») : le même état, pour qui a
+-- ce menu.
+create or replace function public.rh_telephones_livreurs() returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not public.rh_menu_ouvert('livreurs') then
+    raise exception 'Votre compte n''a pas accès à la localisation des livreurs';
+  end if;
+  return coalesce((
+    select jsonb_object_agg(t.profil_id::text, t.etat || jsonb_build_object('declare_le', t.declare_le))
+      from public.telephones_livreurs t), '{}'::jsonb);
+end $$;
+revoke all on function public.rh_telephones_livreurs() from public, anon;
+grant execute on function public.rh_telephones_livreurs() to authenticated;
+
+-- ---------- (4.11.0) 2. Le serveur réveille le suivi qui s'est arrêté ----------
+-- Android arrête le service de position (application balayée, économie de
+-- batterie) : le livreur reste « disponible », mais plus rien n'arrive.
+-- Toutes les deux minutes, la base cherche les livreurs disponibles (ou en
+-- course) dont la position se tait, et demande à la fonction « reveiller-suivi »
+-- de leur envoyer un signal SILENCIEUX : l'application, réveillée, relance
+-- son suivi. Rien ne s'affiche sur le téléphone.
+alter table public.suivis_livreurs add column if not exists reveille_le timestamptz;
+
+-- Qui réveiller, et avec quels téléphones. Réservé au serveur. Un livreur
+-- n'est pas réveillé plus d'une fois toutes les 8 minutes ; muet depuis plus
+-- de six heures (téléphone éteint, application retirée), une fois par heure.
+create or replace function public.suivis_a_reveiller() returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare jetons jsonb;
+begin
+  with cibles as (
+    select s.profil_id
+      from public.suivis_livreurs s
+      join public.profils p on p.id = s.profil_id
+      left join public.positions_livreurs pl on pl.profil_id = s.profil_id
+     where s.expire_le > now() and p.actif and p.role = 'livreur'
+       and (public.livreur_en_course(p.id)
+            or (coalesce(p.disponible, true) and not coalesce(p.courses_bloquees, false)))
+       and coalesce(pl.enregistre_le, s.cree_le) < now()
+           - case when public.livreur_en_course(p.id) then interval '4 minutes' else interval '8 minutes' end
+       and (s.reveille_le is null or s.reveille_le < now()
+           - case when coalesce(pl.enregistre_le, s.cree_le) < now() - interval '6 hours'
+                  then interval '1 hour' else interval '8 minutes' end)
+       and exists (select 1 from public.appareils_push a
+                    where a.compte = p.id and a.application = 'admin')
+     order by s.reveille_le nulls first
+     limit 100
+       for update of s skip locked),
+  notes as (
+    update public.suivis_livreurs s set reveille_le = now()
+      from cibles c where s.profil_id = c.profil_id
+    returning s.profil_id)
+  select coalesce(jsonb_agg(a.jeton), '[]'::jsonb) into jetons
+    from public.appareils_push a
+   where a.application = 'admin' and a.compte in (select n.profil_id from notes n);
+  return jetons;
+end $$;
+revoke all on function public.suivis_a_reveiller() from public, anon, authenticated;
+
+-- L'horloge : s'il y a quelqu'un à réveiller, une demande à la fonction
+-- « reveiller-suivi » — à part de celle des notifications, pour qu'une
+-- panne ici ne touche jamais aux alertes de course. Son adresse se déduit
+-- de celle des notifications (push_reglage). Jamais bloquant.
+create or replace function public.reveiller_suivis() returns boolean
+language plpgsql security definer set search_path = public as $$
+declare adresse text;
+begin
+  if to_regprocedure('net.http_post(text,jsonb,jsonb,jsonb,integer)') is null then return false; end if;
+  select r.url into adresse from public.push_reglage r where r.id = 1;
+  if coalesce(adresse, '') = '' or adresse !~ '/envoyer-push/?\Z' then return false; end if;
+  adresse := regexp_replace(adresse, '/envoyer-push/?\Z', '/reveiller-suivi');
+  if not exists (
+    select 1 from public.suivis_livreurs s
+      left join public.positions_livreurs pl on pl.profil_id = s.profil_id
+     where s.expire_le > now()
+       and coalesce(pl.enregistre_le, s.cree_le) < now() - interval '4 minutes'
+       and (s.reveille_le is null or s.reveille_le < now() - interval '8 minutes')) then
+    return false;
+  end if;
+  begin
+    perform net.http_post(adresse, '{}'::jsonb,
+      '{}'::jsonb, '{"Content-Type": "application/json"}'::jsonb, 20000);
+  exception when others then
+    raise warning 'reveiller_suivis : %', sqlerrm;
+    return false;
+  end;
+  return true;
+end $$;
+revoke all on function public.reveiller_suivis() from public, anon, authenticated;
+
+do $$
+begin
+  if exists (select 1 from pg_extension where extname = 'pg_cron') then
+    perform cron.schedule('suivi-reveil', '*/2 * * * *', 'select public.reveiller_suivis()');
+  end if;
+end $$;

@@ -172,8 +172,12 @@ const garde = SECRETS.FIREBASE_COMPTE_SERVICE;
 SECRETS.FIREBASE_COMPTE_SERVICE = "";
 decor();
 r = await appeler({ id: 501 });
-verifie(r.statut === 500 && /Firebase/.test(r.d.message) && !monde.fcm.length, "rien ne part, et c'est dit");
+/* (3.80.0) La fonction sert aussi les navigateurs : sans Firebase, elle ne
+   s'arrête plus en erreur, elle compte l'échec et le dit au journal. */
+verifie(r.statut === 200 && r.d.envoyees === 0 && r.d.echecs === 1 && !monde.fcm.length
+  && journal.some((l) => /Firebase|FIREBASE/.test(l)), "rien ne part, et c'est dit");
 SECRETS.FIREBASE_COMPTE_SERVICE = garde;
+
 verifie(!journal.some((l) => l.includes(SECRETS.SUPABASE_SERVICE_ROLE_KEY)), "la clé de service n'apparaît dans aucun journal");
 
 dire("");

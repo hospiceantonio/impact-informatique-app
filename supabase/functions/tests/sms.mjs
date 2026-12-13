@@ -483,9 +483,10 @@ egal(e.donnees.reponse_passerelle.code, "MISSING_PARAMETERS_TO",
   "la réponse ENTIÈRE de la passerelle revient : elle nomme ce qui manque");
 
 decor();
-const prevol = await essai(new Request("https://fonction.essai/tester-sms", { method: "OPTIONS" }));
+const prevol = await essai(new Request("https://fonction.essai/tester-sms",
+  { method: "OPTIONS", headers: { Origin: "https://www.bizzoomarket.com" } }));
 egal(prevol.status, 200, "le contrôle préalable du navigateur reçoit sa réponse");
-verifie(prevol.headers.get("Access-Control-Allow-Origin") === "*",
+verifie(prevol.headers.get("Access-Control-Allow-Origin") === "https://www.bizzoomarket.com",
   "sans quoi le back-office ne verrait qu'une erreur réseau muette");
 
 decor();

@@ -79,7 +79,8 @@ await import("../distance-route/index.ts");
 const porte = portes.pop();
 async function appeler(corps, methode = "POST") {
   const r = await porte(new Request("https://fonction.essai/distance-route", {
-    method: methode, body: methode === "POST" ? JSON.stringify(corps) : undefined }));
+    method: methode, body: methode === "POST" ? JSON.stringify(corps) : undefined,
+    headers: { Origin: "https://www.bizzoomarket.com" } }));
   return { statut: r.status, d: await r.json().catch(() => null), cors: r.headers.get("Access-Control-Allow-Origin") };
 }
 const CLIENT = { latitude: 6.3700, longitude: 2.3900 };
@@ -93,7 +94,7 @@ verifie(r.statut === 200 && r.d.actif === false && !monde.connue.length && !mond
   "{ actif: false }, sans appeler ni la base ni Google");
 SECRETS.GOOGLE_MAPS_KEY = cle;
 r = await appeler(null, "OPTIONS");
-verifie(r.statut === 200 && r.cors === "*", "le navigateur peut l'appeler (CORS)");
+verifie(r.statut === 200 && r.cors === "https://www.bizzoomarket.com", "le navigateur peut l'appeler depuis le site (4.9.0 : son origine, plus « * »)");
 r = await appeler(null, "GET");
 verifie(r.statut === 405, "autre chose que POST : 405");
 

@@ -161,8 +161,11 @@ const MONTANT_MAX = 2000000;
 const VERIFICATION = Deno.env.get("FEEXPAY_STATUT")
   ?? "https://api-v2.feexpay.me/api/transactions/public/single/status/";
 
+import { sousOrigine } from "../_partage/origines.ts";
+
 const CORS = {
-  "Access-Control-Allow-Origin": "*",
+  // (4.9.0) L'origine est posée appel par appel (_partage/origines.ts) :
+  // la page de BIZZOO reçoit la sienne, une autre est refusée.
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
@@ -681,7 +684,7 @@ async function annuler(commande: Record<string, unknown>) {
 }
 
 /* ========================================================= */
-Deno.serve(async (requete: Request): Promise<Response> => {
+Deno.serve(sousOrigine(async (requete: Request): Promise<Response> => {
   if (requete.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (requete.method !== "POST") return repondre({ erreur: "méthode" }, 405);
 
@@ -736,4 +739,4 @@ Deno.serve(async (requete: Request): Promise<Response> => {
   }
 
   return repondre({ erreur: "action inconnue" }, 400);
-});
+}));

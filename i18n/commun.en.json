@@ -75,5 +75,9 @@
  "Ces commandes ne sont pas les vôtres.": "These orders aren't yours.",
  "Seul le titulaire de ce solde en demande le reversement.": "Only the holder of this balance can request its payout.",
  "Demande illisible.": "Unreadable request.",
- "BIZZOO garde toujours au moins un superadministrateur actif : nommez-en un autre avant de retirer celui-ci.": "BIZZOO always keeps at least one active super administrator: name another one before removing this one."
+ "BIZZOO garde toujours au moins un superadministrateur actif : nommez-en un autre avant de retirer celui-ci.": "BIZZOO always keeps at least one active super administrator: name another one before removing this one.",
+ "Sécurité : limite de demandes atteinte": "Security: request limit reached",
+ "Sécurité : code de connexion raté cinq fois": "Security: sign-in code failed five times",
+ "Sécurité : nouveau superadministrateur": "Security: new super administrator",
+ "Trop de demandes en peu de temps. Patientez quelques minutes, puis réessayez.": "Too many requests in a short time. Please wait a few minutes, then try again."
 }

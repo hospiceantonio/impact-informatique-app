@@ -124,6 +124,12 @@ const VueStatistiques = (() => {
         '<p class="aide" style="margin:0">Combien de visiteurs par jour, le temps passé, les produits et les ' +
           "boutiques les plus consultés.</p>" +
       "</a>" +
+      /* (4.9.0) Ce que la base a relevé d'inhabituel. */
+      '<a class="carte carte-livreurs" id="st-securite" href="#/securite">' +
+        '<div class="carte-titre">' + UI.icone("bouclier", "ic-sm") + " Alertes de sécurité</div>" +
+        '<p class="aide" style="margin:0">Trop de demandes depuis une même connexion, code de connexion ' +
+          "raté cinq fois, nouveau superadministrateur.</p>" +
+      "</a>" +
       '<div class="carte">' +
         '<div class="st-filtres" id="st-periodes">' +
           PERIODES.map((p) =>

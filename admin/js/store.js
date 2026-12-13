@@ -1016,6 +1016,25 @@ const Store = (() => {
   }
 
   /** (3.70.0) Le livreur se dit disponible pour les courses, ou non. */
+  /** (4.11.0) L'état du téléphone de chaque livreur visible, par identifiant
+      ({ etat, declare_le }). null : base d'avant. */
+  async function telephonesLivreurs() {
+    try {
+      const lignes = await Supabase.requete("GET",
+        "telephones_livreurs?select=profil_id,etat,declare_le", undefined, { avecSession: true });
+      const parId = {};
+      for (const l of lignes || []) parId[l.profil_id] = l;
+      return parId;
+    } catch (_) {
+      return null;
+    }
+  }
+  /** (4.11.0) Le livreur déclare ce que son téléphone permet. Sans bruit :
+      une base d'avant, ou le réseau, ne doivent rien empêcher. */
+  async function declarerEtatTelephone(etat) {
+    try { return (await Supabase.rpc("declarer_etat_telephone", { etat })) === true; } catch (_) { return false; }
+  }
+
   async function reglerDisponibilite(dispo) {
     const r = await Supabase.rpc("regler_disponibilite", { dispo: !!dispo });
     const p = Supabase.compte();
@@ -1303,6 +1322,11 @@ const Store = (() => {
   /** (4.6.0) Les visiteurs de la boutique : des totaux, jamais une personne. */
   async function statistiquesVisiteurs({ depuis, jusqu }) {
     return (await Supabase.rpcLecture("statistiques_visiteurs", { depuis: depuis || null, jusqu: jusqu || null })) || {};
+  }
+  /** (4.9.0) Les alertes de sécurité, au superadministrateur. */
+  async function alertesSecurite() {
+    const l = await Supabase.rpcLecture("alertes_securite_recentes", {});
+    return Array.isArray(l) ? l : [];
   }
   async function historiqueParts() {
     const l = await Supabase.rpcLecture("parts_vendeurs_historique_liste", {});
@@ -4389,7 +4413,7 @@ const Store = (() => {
     VERDICTS, journalVersements, resumeVersements,
     listerCodes, enregistrerCode, remisesPeriode,
     creerParrain, listerParrains, retraitsATraiter, traiterRetrait,
-    positionsLivreurs, maPosition, enregistrerMaPosition, reglerDisponibilite,
+    positionsLivreurs, maPosition, enregistrerMaPosition, reglerDisponibilite, telephonesLivreurs, declarerEtatTelephone,
     demarrerLive, arreterLive, liveEnCours,
     listerLivreurs, confierLivraison, mesLivraisons, coursesProposees, prendreCourse, accepterCourse, avancerLivraison,
     remettreCourse, remettreCommande, maCaisse, caisseLivreurs, soldeBoutique, reglerReception, demanderReversement, commandesAReverser, demanderReversementCommandes, operationsReversement, reversements, deciderReversement, marquerRemis, refuserCourse, livraisonDesCommandes,
@@ -4404,7 +4428,7 @@ const Store = (() => {
     statistiquesVentes,
     statistiquesBoutique,
     ETATS_LIGNE, SUITE_LIGNE, devisFaireLivrer, faireLivrer, lirePaiement, majPaiement, majMomopay, majLivraisonKm, connaitVehicule, connaitAccompagnements, soldeLivreur, reglerReceptionLivreur, demanderReversementLivreur, reversementsLivreurs, deciderReversementLivreur, lireRegles, majRegles,
-    statistiquesVisiteurs, lireCleCartes, reglerCleCartes, listerVendeurs, lieuVendeur, enregistrerLieuVendeur, lieuxVendeurs, espaceVendeur, produitDisponible, modifierMonNom, reglerReceptionVendeur, demanderReversementVendeur, reversementsVendeurs,
+    statistiquesVisiteurs, alertesSecurite, lireCleCartes, reglerCleCartes, listerVendeurs, lieuVendeur, enregistrerLieuVendeur, lieuxVendeurs, espaceVendeur, produitDisponible, modifierMonNom, reglerReceptionVendeur, demanderReversementVendeur, reversementsVendeurs,
     deciderReversementVendeur, ventesVendeurs, historiqueParts, connaitVendeurs,
     dernierEnvoiValidation, CHAMPS_A_VALIDER, NOM_DU_CHAMP,
     listerEnAvant, basculerEnAvant, deplacerEnAvant, majDisponibilite, statut, STATUTS, STOCK_BAS,

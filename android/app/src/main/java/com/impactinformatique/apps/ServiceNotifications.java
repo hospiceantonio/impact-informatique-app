@@ -104,6 +104,15 @@ public class ServiceNotifications extends FirebaseMessagingService {
     public void onMessageReceived(RemoteMessage message) {
         Map<String, String> donnees = message.getData();
         if (donnees == null) return;
+        /* (4.11.0) TOUT MESSAGE DU SERVEUR RELANCE LE SUIVI qu'Android aurait
+           arrêté : une notification de course, ou le signal silencieux
+           « reveil_suivi » que la base envoie quand un livreur disponible ne
+           donne plus de position. Android accepte ce démarrage hors de
+           l'écran parce qu'il répond à un message prioritaire. */
+        try {
+            if (getResources().getBoolean(R.bool.suivi_position)) ServiceSuiviPosition.relancer(getApplicationContext());
+        } catch (Exception e) { /* refusé : la prochaine fois */ }
+        if ("reveil_suivi".equals(donnees.get("type"))) return;   // rien à afficher
         if ("notification".equals(donnees.get("type"))) {
             notifierEquipe(this, donnees);
             return;
@@ -270,6 +279,22 @@ public class ServiceNotifications extends FirebaseMessagingService {
         } catch (SecurityException e) {
             /* Notifications refusées dans les réglages du téléphone. */
         }
+    }
+
+    /**
+     * (4.11.0) Les alertes de course peuvent-elles sonner sur ce téléphone ?
+     * Notifications permises, et le canal des courses pas coupé à la main.
+     */
+    static boolean coursesPermises(Context contexte) {
+        NotificationManager gestionnaire =
+                (NotificationManager) contexte.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (gestionnaire == null) return false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && !gestionnaire.areNotificationsEnabled()) return false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationChannel canal = gestionnaire.getNotificationChannel(CANAL_COURSES);
+            if (canal != null && canal.getImportance() == NotificationManager.IMPORTANCE_NONE) return false;
+        }
+        return true;
     }
 
     /** (3.70.0) Les notifications du suivi de commande s'affichent-elles sur ce téléphone ? */

@@ -87,6 +87,17 @@ public class MainActivity extends Activity {
     private String lienEnAttente;
     private boolean pageChargee = false;
 
+    /* (4.10.0) Les écrans téléchargés depuis le site (voir Ecrans) : le
+       dossier servi à la place des écrans embarqués, ou null. Choisi à
+       l'ouverture, jamais changé en cours de route sans recharger la page. */
+    private volatile File dossierEcrans;
+    private volatile int versionEcrans;
+    private long derniereVerification;
+    private long quitteLe;
+    /* Revenu après une demi-heure d'absence : les écrans neufs se posent. */
+    private static final long ABSENCE_POUR_RECHARGER = 30L * 60 * 1000;
+    private static final long ENTRE_DEUX_VERIFICATIONS = 30L * 60 * 1000;
+
     private WebView vueWeb;
     private ValueCallback<Uri[]> rappelChoixFichier;
     private Uri photoEnCours;
@@ -143,7 +154,12 @@ public class MainActivity extends Activity {
                 /* Accepte les deux formes d'adresse : /assets/www/… et /www/… */
                 if (chemin.startsWith("/assets/")) chemin = chemin.substring("/assets/".length());
                 else if (chemin.startsWith("/")) chemin = chemin.substring(1);
-                WebResourceResponse reponse = reponseDepuisAssets(chemin);
+                /* (4.10.0) Des écrans plus récents sont rangés dans le
+                   téléphone : ce sont eux qu'on sert, et eux seuls —
+                   jamais un mélange avec les écrans embarqués. */
+                final File dossier = dossierEcrans;
+                WebResourceResponse reponse = dossier != null
+                        ? reponseDepuisEcrans(dossier, chemin) : reponseDepuisAssets(chemin);
                 if (reponse != null) return reponse;
                 /* Introuvable : réponse 404 claire, jamais le réseau. */
                 byte[] corps = ("<!doctype html><meta charset=\"utf-8\"><title>Introuvable</title>" +
@@ -226,7 +242,10 @@ public class MainActivity extends Activity {
         });
 
         lienEnAttente = lienDe(getIntent());
+        choisirEcrans();
         vueWeb.loadUrl(PAGE_ACCUEIL);
+        verifierEcrans();
+        MiseAJourEcrans.programmer(this);
 
         demanderNotifications();
         VerificateurCatalogue.programmer(this);
@@ -281,6 +300,70 @@ public class MainActivity extends Activity {
         vueWeb.evaluateJavascript("if (location.hash === " + cible + ") "
                 + "window.dispatchEvent(new HashChangeEvent('hashchange')); "
                 + "else location.hash = " + cible + ";", null);
+    }
+
+    /* ---------- (4.10.0) Les écrans mis à jour depuis le site ---------- */
+
+    /** À l'ouverture : les écrans rangés s'ils sont plus récents et sains, sinon les embarqués. */
+    private void choisirEcrans() {
+        File racine = MiseAJourEcrans.racine(this);
+        int application = MiseAJourEcrans.versionApplication(this);
+        try {
+            Ecrans.nettoyer(racine, application);
+            File dossier = Ecrans.dossierActif(racine, application);
+            int version = dossier == null ? 0 : Ecrans.versionRangee(racine);
+            /* Des écrans qui n'ont pas démarré trois fois de suite sont
+               écartés : on revient à ceux de l'application. */
+            if (dossier != null && !Ecrans.compterEssai(racine, version)) dossier = null;
+            dossierEcrans = dossier;
+            versionEcrans = dossier == null ? application : version;
+        } catch (Throwable e) {
+            dossierEcrans = null;
+            versionEcrans = application;
+        }
+    }
+
+    /** Va voir le site, hors du fil de l'écran. Les écrans trouvés serviront à la prochaine ouverture. */
+    private void verifierEcrans() {
+        long maintenant = System.currentTimeMillis();
+        if (derniereVerification != 0 && maintenant - derniereVerification < ENTRE_DEUX_VERIFICATIONS) return;
+        derniereVerification = maintenant;
+        final android.content.Context contexte = getApplicationContext();
+        new Thread(() -> {
+            try {
+                MiseAJourEcrans.verifier(contexte);
+            } catch (Throwable e) { /* pas de réseau : la prochaine fois */ }
+        }).start();
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (vueWeb == null || quitteLe == 0) return;
+        long absence = System.currentTimeMillis() - quitteLe;
+        quitteLe = 0;
+        /* De retour après une longue absence : si des écrans plus récents
+           sont arrivés entre-temps, on les pose maintenant. Jamais après
+           une courte sortie — un paiement à valider, une photo à prendre. */
+        if (absence >= ABSENCE_POUR_RECHARGER) {
+            try {
+                File racine = MiseAJourEcrans.racine(this);
+                int application = MiseAJourEcrans.versionApplication(this);
+                File neuf = Ecrans.dossierActif(racine, application);
+                if (neuf != null && Ecrans.versionRangee(racine) > versionEcrans) {
+                    choisirEcrans();
+                    pageChargee = false;
+                    vueWeb.loadUrl(PAGE_ACCUEIL);
+                }
+            } catch (Throwable e) { /* on garde les écrans en service */ }
+        }
+        verifierEcrans();
+    }
+
+    @Override
+    protected void onStop() {
+        quitteLe = System.currentTimeMillis();
+        super.onStop();
     }
 
     @Override
@@ -386,6 +469,25 @@ public class MainActivity extends Activity {
         }
     }
 
+    /**
+     * (4.10.0) Un fichier des écrans rangés dans le téléphone. L'adresse
+     * « www/js/app.js » désigne « js/app.js » dans le dossier. Tout chemin
+     * douteux est refusé : rien ne se lit hors du dossier.
+     */
+    private WebResourceResponse reponseDepuisEcrans(File dossier, String chemin) {
+        if (!chemin.startsWith("www/")) return null;
+        chemin = chemin.substring("www/".length());
+        if (chemin.isEmpty() || chemin.endsWith("/")) chemin = chemin + "index.html";
+        if (!Ecrans.cheminSur(chemin)) return null;
+        try {
+            File fichier = new File(dossier, chemin);
+            if (!fichier.isFile()) return null;
+            return new WebResourceResponse(typeMime(chemin), "utf-8", new java.io.FileInputStream(fichier));
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
     private static String typeMime(String chemin) {
         String c = chemin.toLowerCase();
         if (c.endsWith(".html")) return "text/html";
@@ -397,6 +499,10 @@ public class MainActivity extends Activity {
         if (c.endsWith(".png")) return "image/png";
         if (c.endsWith(".jpg") || c.endsWith(".jpeg")) return "image/jpeg";
         if (c.endsWith(".ico")) return "image/x-icon";
+        if (c.endsWith(".webp")) return "image/webp";
+        if (c.endsWith(".woff2")) return "font/woff2";
+        if (c.endsWith(".mp3")) return "audio/mpeg";
+        if (c.endsWith(".txt")) return "text/plain";
         return "application/octet-stream";
     }
 
@@ -588,6 +694,24 @@ public class MainActivity extends Activity {
     /* ---------- Pont JavaScript : enregistrer un fichier ---------- */
 
     private class PontAndroid {
+        /**
+         * (4.10.0) La page a démarré : les écrans en service marchent.
+         * Sans ce signe trois ouvertures de suite, des écrans téléchargés
+         * sont écartés au profit de ceux de l'application.
+         */
+        @JavascriptInterface
+        public void ecransVivants() {
+            try {
+                Ecrans.vivants(MiseAJourEcrans.racine(MainActivity.this));
+            } catch (Throwable e) { /* sans conséquence */ }
+        }
+
+        /** (4.10.0) Le numéro des écrans en service (celui de l'application, ou plus récent). */
+        @JavascriptInterface
+        public int versionEcrans() {
+            return versionEcrans;
+        }
+
         /** (3.73.0) La langue de la page (FR / EN), pour les textes du téléphone. */
         @JavascriptInterface
         public void langue(String langue) {
@@ -741,6 +865,98 @@ public class MainActivity extends Activity {
                     /* Android a refusé le service : la page réessaiera. */
                 }
             });
+        }
+
+        /**
+         * (4.11.0) Un jeton de suivi neuf, sans rien démarrer : le service en
+         * marche s'en sert aussitôt, même quand la page est cachée.
+         */
+        @JavascriptInterface
+        public void majJetonSuivi(String jeton) {
+            if (!getResources().getBoolean(R.bool.suivi_position)) return;
+            ServiceSuiviPosition.changerJeton(MainActivity.this, jeton);
+        }
+
+        /** (4.11.0) La localisation du téléphone est-elle allumée (GPS ou réseau) ? */
+        @JavascriptInterface
+        public boolean localisationAllumee() {
+            try {
+                android.location.LocationManager l =
+                        (android.location.LocationManager) getSystemService(LOCATION_SERVICE);
+                return l == null || l.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER)
+                        || l.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER);
+            } catch (Exception e) {
+                return true;
+            }
+        }
+
+        @JavascriptInterface
+        public void ouvrirReglagesLocalisation() {
+            runOnUiThread(() -> {
+                try {
+                    startActivity(new Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS));
+                } catch (Exception e) { /* réglage introuvable sur ce téléphone */ }
+            });
+        }
+
+        /** (4.11.0) Les alertes de course peuvent-elles sonner ? */
+        @JavascriptInterface
+        public boolean notificationsCourses() {
+            return ServiceNotifications.coursesPermises(MainActivity.this);
+        }
+
+        /** (4.11.0) Demander les notifications ; déjà refusées : mener au réglage. */
+        @JavascriptInterface
+        public void reglerNotifications() {
+            runOnUiThread(() -> {
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                            && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                            && shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
+                        requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, CODE_NOTIFICATIONS);
+                        return;
+                    }
+                    Intent reglage = new Intent();
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        reglage.setAction(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                        reglage.putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName());
+                    } else {
+                        reglage.setAction(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                        reglage.setData(Uri.parse("package:" + getPackageName()));
+                    }
+                    startActivity(reglage);
+                } catch (Exception e) { /* réglage introuvable sur ce téléphone */ }
+            });
+        }
+
+        /**
+         * (4.11.0) L'état de ce téléphone, en une fois : ce que la page
+         * montre au livreur avant « Disponible », et ce qu'elle déclare à
+         * la base pour que BIZZOO voie qui est mal réglé sans l'appeler.
+         * Rien de personnel : la version, la marque, quatre oui/non.
+         */
+        @JavascriptInterface
+        public String etatTelephone() {
+            try {
+                org.json.JSONObject etat = new org.json.JSONObject();
+                etat.put("application", versionApplication());
+                etat.put("code", MiseAJourEcrans.versionApplication(MainActivity.this));
+                etat.put("ecrans", versionEcrans);
+                etat.put("android", Build.VERSION.SDK_INT);
+                etat.put("marque", Build.MANUFACTURER == null ? "" : Build.MANUFACTURER);
+                etat.put("modele", Build.MODEL == null ? "" : Build.MODEL);
+                etat.put("notifications", ServiceNotifications.coursesPermises(MainActivity.this));
+                boolean utilisation = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                        || checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+                etat.put("position", !utilisation ? "aucune" : positionToujours() ? "toujours" : "utilisation");
+                etat.put("batterie", sansEconomieBatterie());
+                etat.put("localisation", localisationAllumee());
+                etat.put("suivi", ServiceSuiviPosition.actif);
+                etat.put("push", !ServiceNotifications.jeton(MainActivity.this).isEmpty());
+                return etat.toString();
+            } catch (Exception e) {
+                return "{}";
+            }
         }
 
         @JavascriptInterface

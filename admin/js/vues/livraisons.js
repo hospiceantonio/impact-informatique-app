@@ -582,9 +582,61 @@ const VueLivraisons = (() => {
     try { return !p[methode](); } catch (_) { return false; }
   };
 
+  /* (4.11.0) LES QUATRE RÉGLAGES DU TÉLÉPHONE. Deux existaient (4.7.0) ;
+     il en manquait deux, que personne ne voyait : les notifications
+     refusées (aucune course ne sonne) et la localisation éteinte. Chacun
+     se lit par le pont et se règle d'un bouton. Une application plus
+     ancienne ne sait pas répondre aux deux nouveaux : ils sont alors
+     ignorés, comme avant. */
+  const REGLAGES = [
+    { cle: "notifications", ok: "notificationsCourses", regler: "reglerNotifications", icone: "cloche",
+      nom: "Autoriser les notifications de BIZZOO" },
+    { cle: "localisation", ok: "localisationAllumee", regler: "ouvrirReglagesLocalisation", icone: "carte",
+      nom: "Allumer la localisation du téléphone" },
+    { cle: "toujours", ok: "positionToujours", regler: "demanderPositionToujours", icone: "carte",
+      nom: "Position : « Toujours autoriser »" },
+    { cle: "batterie", ok: "sansEconomieBatterie", regler: "demanderSansEconomieBatterie", icone: "check",
+      nom: "Ne pas limiter la batterie de BIZZOO" },
+  ];
+  const manquants = () => (apk() ? REGLAGES.filter((r) => reglageManquant(r.ok)) : []);
+  const combien = (n) => (["", "Un réglage", "Deux réglages", "Trois réglages", "Quatre réglages"][n] || n + " réglages") +
+    " à faire, une seule fois :";
+  const boutonsReglages = (liste, prefixe) => liste.map((r) =>
+    '<button type="button" class="btn" id="' + prefixe + r.cle + '">' + UI.icone(r.icone, "ic-sm") + r.nom + "</button>").join("");
+  /* Sans les notifications, ce n'est pas seulement la position : rien ne sonne. */
+  const sansAlertes = (liste) => liste.some((r) => r.cle === "notifications");
+
+  /* ---------- (4.11.0) L'état du téléphone, déclaré à la base ----------
+     BIZZOO voit ainsi, dans l'écran des livreurs, qui est mal réglé — ou
+     qui utilise le site au lieu de l'application — sans appeler personne.
+     Envoyé à l'ouverture de « Mes courses », puis seulement s'il change
+     (ou tous les quarts d'heure). */
+  let etatDeclare = "";
+  let etatDeclareLe = 0;
+  function etatDuTelephone() {
+    const p = pontAndroid();
+    if (p && typeof p.etatTelephone === "function") {
+      try {
+        const e = JSON.parse(p.etatTelephone() || "{}");
+        e.plateforme = "android";
+        return e;
+      } catch (_) { /* pont d'avant */ }
+    }
+    if (p) return { plateforme: "android" };            // application d'avant la 4.11.0
+    return { plateforme: window.BizzooIOS ? "ios" : "web" };
+  }
+  function declarerEtat() {
+    if (typeof Store.declarerEtatTelephone !== "function") return;
+    const etat = etatDuTelephone();
+    const texte = JSON.stringify(etat);
+    if (texte === etatDeclare && Date.now() - etatDeclareLe < 15 * 60 * 1000) return;
+    etatDeclare = texte;
+    etatDeclareLe = Date.now();
+    Store.declarerEtatTelephone(etat);
+  }
+
   function htmlDisponible() {
-    const batterie = apk() && disponible() && reglageManquant("sansEconomieBatterie");
-    const toujours = apk() && disponible() && reglageManquant("positionToujours");
+    const liste = disponible() ? manquants() : [];
     return (
       '<div class="carte lv-dispo" id="lv-dispo">' +
         UI.interrupteur({ id: "lv-dispo-inter", label: "Disponible pour les courses", actif: disponible(),
@@ -593,84 +645,36 @@ const VueLivraisons = (() => {
             : apk()
               ? "BIZZOO voit votre position, même application fermée, pour vous proposer les courses les plus proches. Éteignez en fin de journée."
               : "BIZZOO voit votre position tant que cette page reste ouverte. Avec l'application BIZZOO Admin, elle part même application fermée." }) +
-        (batterie || toujours
-          /* (4.7.0) EN ROUGE, ET EN GRAND : sans ces deux réglages, Android
+        (liste.length
+          /* (4.7.0) EN ROUGE, ET EN GRAND : sans ces réglages, Android
              coupe la position application fermée — le livreur passe pour
              « loin » et ne reçoit les courses qu'en dernier. Deux petits
              boutons gris ne le disaient pas. */
           ? '<div class="lv-dispo-reglages lv-dispo-alerte" id="lv-dispo-alerte">' +
               '<p class="lv-dispo-alerte-titre">' + UI.icone("alerte", "ic-sm") +
-                "<span>Votre position n'arrive pas quand l'application est fermée</span></p>" +
-              '<p class="aide" style="margin:0 0 8px">Tant que ce n\'est pas réglé, BIZZOO ne sait pas où vous êtes : ' +
+                "<span>" + (sansAlertes(liste) ? "Votre téléphone n'est pas prêt pour les courses"
+                                              : "Votre position n'arrive pas quand l'application est fermée") + "</span></p>" +
+              '<p class="aide" style="margin:0 0 8px">' +
+                (sansAlertes(liste) ? "Les notifications sont coupées : <strong>aucune course ne sonnera</strong>. " : "") +
+                "Tant que ce n'est pas réglé, BIZZOO ne sait pas où vous êtes : " +
                 "vous recevez les courses <strong>en dernier</strong>, après les livreurs proches. " +
-                (toujours && batterie ? "Deux réglages à faire, une seule fois :" : "Un réglage à faire, une seule fois :") + "</p>" +
-              (toujours ? '<button type="button" class="btn" id="lv-dispo-toujours">' +
-                UI.icone("carte", "ic-sm") + "Position : « Toujours autoriser »</button>" : "") +
-              (batterie ? '<button type="button" class="btn" id="lv-dispo-batterie">' +
-                UI.icone("check", "ic-sm") + "Ne pas limiter la batterie de BIZZOO</button>" : "") +
+                combien(liste.length) + "</p>" +
+              boutonsReglages(liste, "lv-dispo-") +
             "</div>"
           : "") +
       "</div>"
     );
   }
 
-  /* (4.7.0) Le rappel, à l'ouverture de « Mes courses » : une fois par
-     lancement de l'application, tant qu'un réglage manque. On peut passer
-     — un téléphone qui refuse le réglage ne doit pas empêcher de livrer —
-     mais on ne peut pas ne pas l'avoir vu. */
-  let rappelMontre = false;
-  function rappelerReglages(vue) {
-    if (rappelMontre || !apk() || !disponible()) return;
-    const batterie = reglageManquant("sansEconomieBatterie");
-    const toujours = reglageManquant("positionToujours");
-    if (!batterie && !toujours) return;
-    rappelMontre = true;
-    const corps = UI.ouvrirFeuille("Votre position n'arrive pas",
-      '<p style="margin:0 0 10px">Quand l\'application est fermée, Android coupe votre position. BIZZOO ne sait ' +
-        "alors pas où vous êtes, et vous recevez les courses <strong>en dernier</strong>, après les livreurs proches.</p>" +
-      '<p class="aide" style="margin:0 0 12px">' +
-        (toujours && batterie ? "Deux réglages à faire, une seule fois :" : "Un réglage à faire, une seule fois :") + "</p>" +
-      '<div class="btn-rangee">' +
-        (toujours ? '<button type="button" class="btn" id="lv-rappel-toujours">' + UI.icone("carte", "ic-sm") +
-          "Position : « Toujours autoriser »</button>" : "") +
-        (batterie ? '<button type="button" class="btn" id="lv-rappel-batterie">' + UI.icone("check", "ic-sm") +
-          "Ne pas limiter la batterie de BIZZOO</button>" : "") +
-        '<button type="button" class="btn btn-clair" id="lv-rappel-plus-tard">Plus tard</button>' +
-      "</div>");
-    const regler = (id, methode) => {
-      const b = UI.$(id, corps);
-      if (!b) return;
+  /* Un bouton de réglage : il ouvre le réglage d'Android, et au retour
+     l'écran se relit (la carte dit ce qui reste, la base l'apprend). */
+  function brancherReglages(racine, prefixe, vue, apres) {
+    for (const r of REGLAGES) {
+      const b = UI.$("#" + prefixe + r.cle, racine);
+      if (!b) continue;
       b.onclick = () => {
         const p = pontAndroid();
-        try { if (p && typeof p[methode] === "function") p[methode](); } catch (_) { /* refusé */ }
-        b.disabled = true;
-        /* Au retour : la carte de l'écran dit ce qui reste. */
-        const relire = () => {
-          if (document.hidden) return;
-          document.removeEventListener("visibilitychange", relire);
-          const carte = UI.$("#lv-dispo", vue);
-          if (carte && carte.isConnected) { carte.outerHTML = htmlDisponible(); brancherDisponible(vue); }
-          if (!reglageManquant("sansEconomieBatterie") && !reglageManquant("positionToujours")) UI.fermerFeuille();
-        };
-        document.addEventListener("visibilitychange", relire);
-        setTimeout(relire, 6000);
-      };
-    };
-    regler("#lv-rappel-toujours", "demanderPositionToujours");
-    regler("#lv-rappel-batterie", "demanderSansEconomieBatterie");
-    UI.$("#lv-rappel-plus-tard", corps).onclick = () => UI.fermerFeuille();
-  }
-
-  function brancherDisponible(vue) {
-    const inter = UI.$("#lv-dispo-inter", vue);
-    if (!inter) return;
-    rappelerReglages(vue);
-    const regler = (id, methode) => {
-      const b = UI.$(id, vue);
-      if (!b) return;
-      b.onclick = () => {
-        const p = pontAndroid();
-        try { if (p && typeof p[methode] === "function") p[methode](); } catch (_) { /* refusé */ }
+        try { if (p && typeof p[r.regler] === "function") p[r.regler](); } catch (_) { /* refusé */ }
         /* Au retour des réglages (ou de la boîte de dialogue, qui ne cache
            pas la page), la carte se relit et dit ce qui reste. */
         const relire = () => {
@@ -678,16 +682,75 @@ const VueLivraisons = (() => {
           document.removeEventListener("visibilitychange", relire);
           const carte = UI.$("#lv-dispo", vue);
           if (carte && carte.isConnected) { carte.outerHTML = htmlDisponible(); brancherDisponible(vue); }
+          declarerEtat();
+          if (apres) apres();
         };
         document.addEventListener("visibilitychange", relire);
         setTimeout(relire, 6000);
         setTimeout(relire, 20000);
       };
-    };
-    regler("#lv-dispo-toujours", "demanderPositionToujours");
-    regler("#lv-dispo-batterie", "demanderSansEconomieBatterie");
+    }
+  }
+
+  /* (4.7.0) Le rappel, à l'ouverture de « Mes courses », tant qu'un réglage
+     manque. On peut passer — un téléphone qui refuse le réglage ne doit pas
+     empêcher de livrer — mais on ne peut pas ne pas l'avoir vu. (4.11.0) Il
+     revient toutes les dix minutes, et plus seulement une fois par
+     lancement : un livreur le fermait le matin et n'y pensait plus. */
+  let rappelMontreLe = 0;
+  function rappelerReglages(vue) {
+    if (!apk() || !disponible() || Date.now() - rappelMontreLe < 10 * 60 * 1000) return;
+    const liste = manquants();
+    if (!liste.length) return;
+    rappelMontreLe = Date.now();
+    const corps = UI.ouvrirFeuille(sansAlertes(liste) ? "Votre téléphone n'est pas prêt" : "Votre position n'arrive pas",
+      '<p style="margin:0 0 10px">' +
+        (sansAlertes(liste) ? "Les notifications de BIZZOO sont coupées : <strong>aucune course ne sonnera</strong>. " : "") +
+        "Quand l'application est fermée, Android coupe votre position. BIZZOO ne sait " +
+        "alors pas où vous êtes, et vous recevez les courses <strong>en dernier</strong>, après les livreurs proches.</p>" +
+      '<p class="aide" style="margin:0 0 12px">' + combien(liste.length) + "</p>" +
+      '<div class="btn-rangee">' + boutonsReglages(liste, "lv-rappel-") +
+        '<button type="button" class="btn btn-clair" id="lv-rappel-plus-tard">Plus tard</button>' +
+      "</div>");
+    brancherReglages(corps, "lv-rappel-", vue, () => { if (!manquants().length) UI.fermerFeuille(); });
+    UI.$("#lv-rappel-plus-tard", corps).onclick = () => UI.fermerFeuille();
+  }
+
+  /* (4.11.0) SE RENDRE DISPONIBLE DEMANDE UN TÉLÉPHONE RÉGLÉ. Jusqu'ici on
+     pouvait s'allumer « disponible » sans notifications ni position : le
+     livreur se croyait en service, BIZZOO ne le voyait pas, et il fallait
+     l'appeler. L'interrupteur refuse, dit ce qui manque, et y mène. */
+  function exigerReglages(vue, liste) {
+    const corps = UI.ouvrirFeuille("Avant de vous rendre disponible",
+      '<p style="margin:0 0 10px">Pour recevoir les courses, votre téléphone doit pouvoir ' +
+        "<strong>sonner</strong> et <strong>donner votre position</strong>, même application fermée.</p>" +
+      '<p class="aide" style="margin:0 0 12px">' + combien(liste.length) + "</p>" +
+      '<div class="btn-rangee">' + boutonsReglages(liste, "lv-exige-") +
+        '<button type="button" class="btn btn-clair" id="lv-exige-fermer">Fermer</button>' +
+      "</div>");
+    brancherReglages(corps, "lv-exige-", vue, () => {
+      if (manquants().length) return;
+      UI.fermerFeuille();
+      UI.toast("Tout est réglé : vous pouvez vous rendre disponible.");
+    });
+    UI.$("#lv-exige-fermer", corps).onclick = () => UI.fermerFeuille();
+  }
+
+  function brancherDisponible(vue) {
+    const inter = UI.$("#lv-dispo-inter", vue);
+    if (!inter) return;
+    rappelerReglages(vue);
+    brancherReglages(vue, "lv-dispo-", vue, null);
     inter.onchange = async () => {
       const voulu = inter.checked;
+      if (voulu) {
+        const liste = manquants();
+        if (liste.length) {
+          inter.checked = false;
+          exigerReglages(vue, liste);
+          return;
+        }
+      }
       inter.disabled = true;
       try {
         await Store.reglerDisponibilite(voulu);
@@ -709,6 +772,8 @@ const VueLivraisons = (() => {
 
   async function afficher(vue) {
     vueOuverte = vue;
+    /* (4.11.0) Ce que ce téléphone permet, pour l'écran des livreurs. */
+    if (Supabase.compte() && Supabase.compte().role === "livreur") declarerEtat();
     UI.entete({ titre: "Mes courses", sous: "Ce que vous avez à porter",
       accueil: false,
       actions: '<button type="button" class="btn-ic" id="lv-rafraichir" ' +

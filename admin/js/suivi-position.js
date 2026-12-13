@@ -53,6 +53,20 @@ const SuiviPosition = (() => {
     return true;
   };
 
+  /* (4.11.0) Le service tourne, ET c'est lui qui le dit : avec le jeton que
+     cette page lui a donné, ou — page rechargée, elle ne s'en souvient
+     plus — parce qu'il se déclare en marche. Une application d'avant ne
+     sait pas répondre : on ne la croit pas sur parole ici. */
+  const serviceVraimentLa = () => {
+    const p = pont();
+    if (!p || !natif()) return false;
+    try {
+      if (jetonService && typeof p.suiviAvec === "function") return !!p.suiviAvec(jetonService);
+      if (!jetonService && typeof p.majJetonSuivi === "function" && typeof p.suiviActif === "function") return !!p.suiviActif();
+    } catch (_) { /* pont d'avant */ }
+    return false;
+  };
+
   /** Les courses de l'écran viennent d'être lues : suivre, ou s'arrêter.
       (3.70.0) « disponible » : libre, l'APK suit aussi, application fermée
       (toutes les 3 minutes) — c'est ce qui fait « le plus proche ». */
@@ -77,7 +91,13 @@ const SuiviPosition = (() => {
     const tourne = natif() ? serviceTourne(jetonService) : surveillance !== null;
     /* Libre → en course : on relance tout de suite, pour le rythme serré. */
     const memeRythme = !(enCourse && !suiviEnCourse);
-    if (Date.now() - ouvertLe < RENOUVELER && tourne && memeRythme) return;
+    /* (4.11.0) LE SERVICE ANDROID EN MARCHE GARDE SON JETON. On en
+       redemandait un toutes les 10 minutes : chaque fois, l'ancien n'avait
+       plus que 10 minutes à vivre — et si le nouveau n'arrivait pas au
+       service (page cachée, application fermée entre-temps), le suivi
+       mourait. Un jeton vaut trente jours tant que le téléphone s'en sert :
+       inutile d'en changer. */
+    if (tourne && memeRythme && (serviceVraimentLa() || Date.now() - ouvertLe < RENOUVELER)) return;
     /* Page cachée, service en marche : on ne renouvelle pas le jeton. Android
        refuserait de relancer le service hors de l'écran, et l'ancien jeton
        remplacé finirait par ne plus valoir. Ce sera au retour à l'écran. */
@@ -100,7 +120,16 @@ const SuiviPosition = (() => {
     if (natif()) {
       /* La page s'est cachée pendant la demande : le service recevra ce
          jeton au retour à l'écran (l'ancien vaut encore 10 minutes). */
-      if (document.hidden) { jetonEnAttente = r.jeton; return; }
+      if (document.hidden) {
+        /* (4.11.0) L'application d'aujourd'hui prend le jeton sans rien
+           démarrer : le service en marche s'en sert aussitôt. */
+        const p = pont();
+        if (p && typeof p.majJetonSuivi === "function") {
+          try { p.majJetonSuivi(r.jeton); jetonService = r.jeton; return; } catch (_) { /* pont d'avant */ }
+        }
+        jetonEnAttente = r.jeton;
+        return;
+      }
       demarrerNatif(c, r.jeton);
       return;
     }
