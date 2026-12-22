@@ -8671,3 +8671,42 @@ application fermée : l'écran le dit.
   (`android/coquille-min.txt` passe à 144 : les écrans d'aujourd'hui
   attendent ce pont).
 - **Bancs** : `tools/banc-telephone-livreur.mjs`, `tools/eprouver-reveil.sh`.
+
+## « Je suis en live » : le vendeur annonce son live TikTok (4.12.0)
+
+Jusqu'ici, seul l'administrateur d'une boutique annonçait un live, avec le
+compte TikTok de la boutique (3.58.0). Dans une boutique **à vendeurs
+multiples**, ce sont les vendeurs qui passent en direct, chacun sur son
+compte.
+
+- **Chaque vendeur a son compte TikTok** (`vendeurs_tiktok`). Il le règle
+  lui-même dans « Mes ventes » → carte « Live TikTok », ou BIZZOO pour lui
+  dans la feuille de son lieu (à la création du vendeur, ou après). Seule
+  une adresse TikTok passe (`tiktok_propre`) : « @moncompte », ou
+  `https://www.tiktok.com/…` — la notification mène tous les clients à
+  cette adresse, elle ne doit pouvoir mener que chez TikTok.
+- **« Je suis en live »** (`demarrer_live_vendeur`, par la fonction
+  `annoncer-live` avec `{ vendeur: true }`) : BIZZOO annonce que **la
+  boutique** où il vend est en live, et la notification ouvre **sa** page
+  TikTok. Les clients voient le même bandeau « En live » qu'avant.
+- **Les garde-fous sont ceux de la boutique**, tous vendeurs et
+  administrateur confondus : un seul live à la fois, trois par
+  vingt-quatre heures. Dix vendeurs ne font pas sonner les clients trente
+  fois. Un second vendeur voit « un live est déjà annoncé » et attend.
+- **Il vend dans plusieurs boutiques** (8 vendeurs sur 52 au 22/12/2026) :
+  un bouton par boutique, il annonce celle qu'il touche.
+- Il arrête le sien (`arreter_live_vendeur`) ; l'administrateur de la
+  boutique garde `arreter_live`, qui arrête aussi celui d'un vendeur.
+- Sans compte TikTok, sans produit dans une boutique ouverte à vendeurs
+  multiples, ou pas encore validé : refusé, et l'écran dit pourquoi.
+
+- **Base** : `supabase/live-vendeur.sql`. Essais :
+  `supabase/tests/99z…z-live-vendeur.sql`.
+- **Fonction à redéployer** : `annoncer-live` (avec `_partage/fcm.ts` et
+  `_partage/origines.ts`).
+- **Écrans** : `admin/js/vues/vendeurs.js` (`remplirLive`, `feuilleTiktok`,
+  le champ de `feuilleLieu`). Aucune nouveauté côté téléphone : les
+  applications 4.11.0 reçoivent ces écrans du site, sans réinstallation
+  (`android/coquille-min.txt` reste à 144).
+- **Bancs** : `tools/banc-live-vendeur.mjs`, `tools/eprouver-live.sh`
+  (section 7).

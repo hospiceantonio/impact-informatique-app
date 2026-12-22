@@ -69,17 +69,22 @@ Deno.serve(sousOrigine(async (requete) => {
   if (!/^Bearer\s+\S+\.\S+\.\S+/.test(jeton)) {
     return json({ ok: false, message: "Connectez-vous à BIZZOO Admin." }, 401);
   }
-  const corps = await requete.json().catch(() => ({})) as { boutique?: string };
+  const corps = await requete.json().catch(() => ({})) as { boutique?: string; vendeur?: unknown };
   const boutique = String(corps.boutique ?? "").trim();
-  if (!boutique) return json({ ok: false, message: "Quelle boutique ?" }, 400);
+  /* (4.12.0) LE VENDEUR d'une boutique à vendeurs multiples annonce le
+     sien : « Je suis en live ». La base trouve sa boutique (ou prend celle
+     qu'il nomme, s'il vend dans plusieurs) et SON compte TikTok ; les
+     garde-fous restent ceux de la boutique. */
+  const parVendeur = corps.vendeur === true;
+  if (!boutique && !parVendeur) return json({ ok: false, message: "Quelle boutique ?" }, 400);
 
   /* 1. LA BASE DÉCIDE, au nom de l'appelant. */
   let live: Live;
   try {
-    const r = await fetch(BASE + "/rest/v1/rpc/demarrer_live", {
+    const r = await fetch(BASE + "/rest/v1/rpc/" + (parVendeur ? "demarrer_live_vendeur" : "demarrer_live"), {
       method: "POST",
       headers: { "apikey": ANON, "Authorization": jeton, "Content-Type": "application/json" },
-      body: JSON.stringify({ cible: boutique }),
+      body: JSON.stringify({ cible: boutique || null }),
       signal: AbortSignal.timeout(10000),
     });
     const d = await r.json().catch(() => null);

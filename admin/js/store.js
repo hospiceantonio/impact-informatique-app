@@ -2159,6 +2159,33 @@ const Store = (() => {
     return d;
   }
 
+  /* ---------- (4.12.0) Le live du vendeur ----------
+     Dans une boutique à vendeurs multiples, chaque vendeur a son compte
+     TikTok et annonce lui-même : « Je suis en live ». */
+  async function monLiveVendeur() {
+    const x = (await Supabase.rpcLecture("mon_live_vendeur", {})) || {};
+    return { tiktok: x.tiktok || "", lien: x.lien || "",
+      boutiques: (Array.isArray(x.boutiques) ? x.boutiques : []).map((b) => ({
+        id: b.id, nom: b.nom || "", enLive: !!b.en_live, aMoi: !!b.a_moi, debut: b.debut || null,
+        restant: Number(b.restant) || 0 })) };
+  }
+  /** Le compte TikTok d'un vendeur (vide : le sien). Une base d'avant : null. */
+  async function tiktokVendeur(vendeur) {
+    try { return String((await Supabase.rpcLecture("tiktok_vendeur", { cible: vendeur || null })) || ""); }
+    catch (_) { return null; }
+  }
+  async function reglerTiktokVendeur(vendeur, tiktok) {
+    return String((await Supabase.rpc("regler_tiktok_vendeur", { cible: vendeur || null, tiktok: tiktok || "" })) || "");
+  }
+  async function demarrerLiveVendeur(boutique) {
+    const d = await Supabase.fonctionEdge("annoncer-live", { vendeur: true, boutique: boutique || "" });
+    if (!d || !d.ok) throw new Error((d && d.message) || "Le live n'a pas pu démarrer.");
+    return d;
+  }
+  async function arreterLiveVendeur() {
+    await Supabase.rpcLecture("arreter_live_vendeur", {});
+  }
+
   async function arreterLive(boutique) {
     await Supabase.rpcLecture("arreter_live", { cible: boutique });
   }
@@ -4414,7 +4441,7 @@ const Store = (() => {
     listerCodes, enregistrerCode, remisesPeriode,
     creerParrain, listerParrains, retraitsATraiter, traiterRetrait,
     positionsLivreurs, maPosition, enregistrerMaPosition, reglerDisponibilite, telephonesLivreurs, declarerEtatTelephone,
-    demarrerLive, arreterLive, liveEnCours,
+    demarrerLive, arreterLive, liveEnCours, monLiveVendeur, tiktokVendeur, reglerTiktokVendeur, demarrerLiveVendeur, arreterLiveVendeur,
     listerLivreurs, confierLivraison, mesLivraisons, coursesProposees, prendreCourse, accepterCourse, avancerLivraison,
     remettreCourse, remettreCommande, maCaisse, caisseLivreurs, soldeBoutique, reglerReception, demanderReversement, commandesAReverser, demanderReversementCommandes, operationsReversement, reversements, deciderReversement, marquerRemis, refuserCourse, livraisonDesCommandes,
     listerAvis, lireAvis, listerSignalementsAvis, listerAuteursAvisBloques,
