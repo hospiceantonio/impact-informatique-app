@@ -57,6 +57,10 @@ globalThis.fetch = async (url, o = {}) => {
     monde.base.push({ jeton: o.headers.Authorization, corps: JSON.parse(o.body) });
     return monde.demarrer();
   }
+  if (a === SECRETS.SUPABASE_URL + "/rest/v1/rpc/demarrer_live_vendeur") {
+    monde.vendeur.push({ jeton: o.headers.Authorization, corps: JSON.parse(o.body) });
+    return monde.demarrer_vendeur();
+  }
   if (a === SECRETS.SUPABASE_URL + "/rest/v1/rpc/noter_annonce_live") {
     monde.notes.push({ jeton: o.headers.Authorization, corps: JSON.parse(o.body) });
     return reponse("", 204);
@@ -76,7 +80,8 @@ globalThis.fetch = async (url, o = {}) => {
 const LIVE = { id: 12, boutique: "bou_mode", nom: "MODE COTONOU",
   lien: "https://www.tiktok.com/@modecotonou", deja: false };
 function decor(r = {}) {
-  monde.base = []; monde.notes = []; monde.google = []; monde.fcm = [];
+  monde.base = []; monde.vendeur = [];
+  monde.demarrer_vendeur = r.demarrer_vendeur ?? (() => reponse({ ...LIVE, lien: "https://www.tiktok.com/@afi.pagnes" })); monde.notes = []; monde.google = []; monde.fcm = [];
   monde.demarrer = r.demarrer ?? (() => reponse(LIVE));
   monde.google_reponse = r.google ?? (() => reponse({ access_token: "acces-google", expires_in: 3599 }));
   monde.fcm_reponse = r.fcm ?? (() => reponse({ name: "projects/bizzoo-essai/messages/42" }));
@@ -162,6 +167,31 @@ decor({ fcm: () => reponse({ error: { message: "Requested entity was not found."
 r = await appeler({ boutique: "bou_mode" });
 verifie(r.d.push === false && /not found/.test(r.d.message) && /^échec/.test(monde.notes[0].corps.resultat),
   "Firebase refuse : c'est dit, et noté en base");
+
+titre("7. (4.12.0) Le vendeur : « Je suis en live »");
+decor();
+r = await appeler({ vendeur: true });
+verifie(monde.vendeur.length === 1 && monde.vendeur[0].jeton === JETON && monde.vendeur[0].corps.cible === null && !monde.base.length,
+  "la base est interrogée par « demarrer_live_vendeur », avec le jeton du vendeur, sans boutique nommée");
+const mv = (monde.fcm[0] || {}).corps?.message || {};
+verifie(r.statut === 200 && r.d.push === true && mv.topic === "tous" && mv.data && mv.data.type === "live"
+  && mv.data.lien === "https://www.tiktok.com/@afi.pagnes" && / est en live sur TikTok$/.test(mv.data.titre),
+  "tous les clients sont prévenus : le nom de la BOUTIQUE, et le lien TikTok du VENDEUR");
+decor();
+r = await appeler({ vendeur: true, boutique: "bou_multi" });
+verifie(monde.vendeur[0] && monde.vendeur[0].corps.cible === "bou_multi", "il vend dans plusieurs boutiques : celle qu'il a choisie part à la base");
+decor({ demarrer_vendeur: () => reponse({ message: "Un live de « Marché Afi » est déjà annoncé en ce moment : attendez qu'il se termine." }, 400) });
+r = await appeler({ vendeur: true });
+verifie(r.statut === 400 && /déjà annoncé/.test(r.d.message) && !monde.fcm.length && !monde.google.length,
+  "un autre vendeur de la boutique est déjà en live : refus rendu tel quel, aucune notification");
+decor({ demarrer_vendeur: () => reponse({ ...LIVE, deja: true }) });
+r = await appeler({ vendeur: true });
+verifie(r.d.deja === true && r.d.push === false && !monde.fcm.length, "son propre live déjà annoncé : pas de seconde notification");
+decor();
+r = await appeler({ vendeur: "oui" });
+verifie(r.statut === 400 && !monde.vendeur.length && !monde.base.length, "« vendeur » doit être vrai : sinon il faut une boutique");
+r = await appeler({ vendeur: true }, "");
+verifie(r.statut === 401 && !monde.vendeur.length, "sans jeton : rien");
 
 dire("");
 dire(echecs ? rouge(echecs + " constat(s) en échec ✘") : vert("L'annonce d'un live ne part que pour un live nouveau, lancé par qui en a le droit ✔"));

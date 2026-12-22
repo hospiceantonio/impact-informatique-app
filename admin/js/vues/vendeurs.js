@@ -138,7 +138,11 @@ const VueVendeurs = (() => {
         '<p class="aide" style="margin:0">' + e(err.message) + "</p></div>";
       return;
     }
-    vue.innerHTML = htmlEspace(x, false) +
+    vue.innerHTML =
+      /* (4.12.0) « Je suis en live » : en tête, c'est ce qu'il vient faire
+         quand il passe en direct. Remplie à part : l'écran n'attend pas. */
+      '<div class="carte" id="vd-live" hidden></div>' +
+      htmlEspace(x, false) +
       /* (3.80.0) Prévenu de chaque commande, même le site fermé. */
       '<div class="carte" id="vd-notifs" hidden></div>' +
       '<div class="titre-section">Mon compte</div>' +
@@ -152,6 +156,7 @@ const VueVendeurs = (() => {
     const rafraichir = UI.$("#vd-rafraichir");
     if (rafraichir) rafraichir.onclick = relire;
     brancherDisponibilite(vue, relire);
+    remplirLive(vue);
     if (typeof PushWeb !== "undefined") {
       PushWeb.monter(UI.$("#vd-notifs", vue), { application: "admin", rpc: Supabase.rpc });
     }
@@ -165,6 +170,119 @@ const VueVendeurs = (() => {
     if (demander) {
       demander.onclick = () => VueSoldes.feuilleDemande(x.solde, relire, Store.demanderReversementVendeur, "vendeur");
     }
+  }
+
+  /* ---------- (4.12.0) « Je suis en live » ----------
+     Le vendeur d'une boutique à vendeurs multiples passe en direct sur
+     TikTok, sur SON compte. Il le dit ici : BIZZOO prévient tous les
+     clients que SA BOUTIQUE est en live, et la notification mène à sa
+     page TikTok. Un live à la fois par boutique, trois par jour — tous
+     vendeurs confondus : c'est la base qui compte. */
+  async function remplirLive(vue) {
+    const zone = UI.$("#vd-live", vue);
+    if (!zone || typeof Store.monLiveVendeur !== "function") return;
+    let x;
+    try { x = await Store.monLiveVendeur(); } catch (_) {
+      return;   // base d'avant : on ne propose rien
+    }
+    if (!zone.isConnected) return;
+    zone.hidden = false;
+    const relire = () => remplirLive(vue);
+    const heure = (d) => new Date(d).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+    const compte =
+      '<div class="vd-live-compte">' +
+        (x.tiktok
+          ? '<p style="margin:0 0 8px">Votre compte TikTok : <strong id="vd-live-tiktok">' + e(x.tiktok) + "</strong></p>"
+          : '<p class="aide" style="margin:0 0 8px">Ajoutez votre compte TikTok : c\'est la page que la ' +
+              "notification ouvrira chez les clients.</p>") +
+        '<button type="button" class="btn btn-clair btn-petit" id="vd-live-regler">' + UI.icone("crayon", "ic-sm") +
+          (x.tiktok ? "Changer mon compte TikTok" : "Ajouter mon compte TikTok") + "</button>" +
+      "</div>";
+    const uneBoutique = (b) => {
+      const titre = x.boutiques.length > 1 ? '<p style="margin:12px 0 6px"><strong>' + e(b.nom) + "</strong></p>" : "";
+      if (b.enLive && b.aMoi) {
+        return titre + '<p class="aide" style="margin:0 0 10px"><span class="live-point"></span> <strong>' + e(b.nom) +
+            " est en live</strong> depuis " + e(heure(b.debut)) + ". Les clients voient le bandeau « En live ».</p>" +
+          '<button type="button" class="btn btn-clair btn-danger-clair" data-live-arreter="' + e(b.id) + '">' +
+            UI.icone("fermer") + "Arrêter le live</button>";
+      }
+      if (b.enLive) {
+        return titre + '<p class="aide" style="margin:0">Un live de <strong>' + e(b.nom) +
+          "</strong> est déjà annoncé en ce moment (depuis " + e(heure(b.debut)) +
+          ") : un seul à la fois par boutique. Vous pourrez annoncer le vôtre quand il sera terminé.</p>";
+      }
+      if (b.restant <= 0) {
+        return titre + '<p class="aide" style="margin:0">Trois lives de <strong>' + e(b.nom) +
+          "</strong> ont déjà été annoncés en 24 heures : c'est le maximum, pour ne pas lasser les clients.</p>";
+      }
+      return titre +
+        '<button type="button" class="btn" data-live-demarrer="' + e(b.id) + '" data-nom="' + e(b.nom) + '"' +
+          (x.tiktok ? "" : " disabled") + ">" + UI.icone("video") + "Je suis en live</button>" +
+        '<p class="aide" style="margin:8px 0 0">Tous les clients reçoivent « ' + e(b.nom) +
+          " est en live sur TikTok » ; l'ouvrir mène à votre page TikTok. Encore " + e(String(b.restant)) +
+          (b.restant > 1 ? " annonces possibles" : " annonce possible") + " aujourd'hui pour cette boutique.</p>";
+    };
+    zone.innerHTML =
+      '<div class="carte-titre">' + UI.icone("video", "ic-sm") + " Live TikTok</div>" + compte +
+      (x.boutiques.length
+        ? '<div class="vd-live-boutiques" style="margin-top:12px">' + x.boutiques.map(uneBoutique).join("") + "</div>"
+        : '<p class="aide" style="margin:12px 0 0">Vous pourrez annoncer un live dès que vous aurez un produit ' +
+            "dans une boutique à vendeurs multiples.</p>");
+
+    UI.$("#vd-live-regler", zone).onclick = () => feuilleTiktok(null, x.tiktok, relire);
+    for (const b of UI.$$("[data-live-demarrer]", zone)) {
+      b.onclick = async () => {
+        const sur = await UI.confirmer({
+          titre: "Annoncer votre live ?",
+          texte: "Tous les clients de BIZZOO vont recevoir « " + b.dataset.nom +
+            " est en live sur TikTok ». Lancez votre live sur TikTok d'abord.",
+          bouton: "Prévenir les clients",
+        });
+        if (!sur) return;
+        b.disabled = true;
+        try {
+          const r = await Store.demarrerLiveVendeur(b.dataset.liveDemarrer);
+          UI.toast(r.message || "Live annoncé.", r.push === false && !r.deja ? "alerte" : undefined);
+        } catch (err) {
+          UI.toast(err.message, "err");
+        }
+        relire();
+      };
+    }
+    for (const b of UI.$$("[data-live-arreter]", zone)) {
+      b.onclick = async () => {
+        b.disabled = true;
+        try {
+          await Store.arreterLiveVendeur();
+          UI.toast("Live arrêté.");
+        } catch (err) { UI.toast(err.message, "err"); }
+        relire();
+      };
+    }
+  }
+
+  /** Le compte TikTok d'un vendeur : le sien (id vide), ou celui que BIZZOO règle. */
+  function feuilleTiktok(id, actuel, apres) {
+    const corps = UI.ouvrirFeuille(id ? "Son compte TikTok" : "Mon compte TikTok",
+      UI.champTexte({ id: "vt-tiktok", label: "Compte TikTok", valeur: actuel || "",
+        placeholder: "@moncompte", aide: "« @moncompte », ou l'adresse de la page TikTok. Vide : aucun compte." }) +
+      '<button type="button" class="btn" id="vt-enregistrer">' + UI.icone("check") + "Enregistrer</button>" +
+      '<div id="vt-erreur"></div>');
+    UI.$("#vt-enregistrer", corps).onclick = async () => {
+      const bouton = UI.$("#vt-enregistrer", corps);
+      const zone = UI.$("#vt-erreur", corps);
+      zone.innerHTML = "";
+      bouton.disabled = true;
+      try {
+        await Store.reglerTiktokVendeur(id, UI.$("#vt-tiktok", corps).value.trim());
+        UI.fermerFeuille();
+        UI.toast("Compte TikTok enregistré.", "ok");
+        if (typeof apres === "function") apres();
+      } catch (err) {
+        bouton.disabled = false;
+        zone.innerHTML = '<p class="aide" style="color:var(--rouge);margin:10px 0 0">' + e(err.message) + "</p>";
+      }
+    };
   }
 
   /* (3.80.0) « Disponible » / « Non disponible » : non disponible, le
@@ -205,6 +323,9 @@ const VueVendeurs = (() => {
     const corps = UI.ouvrirFeuille("Le lieu de " + (nomCompte || "ce vendeur"),
       '<div class="chargement"><span class="chargement-rond"></span>Lecture…</div>');
     let l;
+    /* (4.12.0) Son compte TikTok, réglé ici aussi — à la création du
+       vendeur ou plus tard. null : base d'avant, le champ ne s'affiche pas. */
+    const tiktokAvant = typeof Store.tiktokVendeur === "function" ? await Store.tiktokVendeur(id) : null;
     try {
       l = await Store.lieuVendeur(id);
     } catch (err) {
@@ -243,6 +364,9 @@ const VueVendeurs = (() => {
       "</div>" +
       UI.champsHoraires("vl", l.ouvertures,
         "En dehors de ces heures, ses produits ne sont pas visibles des clients, et on ne peut pas lui commander.") +
+      (tiktokAvant === null ? "" :
+        UI.champTexte({ id: "vl-tiktok", label: "Son compte TikTok", valeur: tiktokAvant, placeholder: "@soncompte",
+          aide: "Pour qu'il puisse annoncer ses lives (« Je suis en live », dans son espace). Il peut aussi le régler lui-même." })) +
       '<button type="button" class="btn" id="vl-enregistrer">' + UI.icone("check") + "Enregistrer son lieu</button>" +
       '<div id="vl-erreur"></div>';
 
@@ -305,6 +429,10 @@ const VueVendeurs = (() => {
           adresse: UI.$("#vl-adresse", corps).value.trim(),
           latitude: pos.latitude, longitude: pos.longitude, ouvertures,
         });
+        const champTiktok = UI.$("#vl-tiktok", corps);
+        if (champTiktok && champTiktok.value.trim() !== (tiktokAvant || "")) {
+          await Store.reglerTiktokVendeur(id, champTiktok.value.trim());
+        }
         UI.fermerFeuille();
         UI.toast("Lieu du vendeur enregistré.", "ok");
         if (typeof apres === "function") apres();
