@@ -8729,9 +8729,9 @@ y indique :
 réglés dans BIZZOO Admin → Paiement, comptés entre les deux lieux. Il
 s'affiche avant de payer ; l'écran ne le calcule pas, c'est la base qui
 le rend (`devis_colis`) puis le fige sur la demande (`creer_colis`).
-La distance est estimée (à vol d'oiseau, multipliée par le coefficient
-de route des réglages), pas mesurée par la route : la mesure par la
-route ne part aujourd'hui que d'une boutique.
+Depuis la 4.14.0, la distance est celle de la route (voir plus bas) ;
+à défaut, elle est estimée (à vol d'oiseau, multipliée par le
+coefficient de route des réglages).
 
 **Il faut un compte client** — c'est son numéro, vérifié, qui permet de
 rappeler — et **la course se paie par Mobile Money avant le départ**
@@ -8776,3 +8776,36 @@ le client, « À récupérer » dit où la prendre et à qui la porter.
 
 Essais : `supabase/tests/…-colis.sql` (la base) et `tools/banc-colis.mjs`
 (l'écran).
+
+## Livraison de colis : la distance par la route (4.14.0)
+
+Le prix d'une course de colis se compte désormais sur **le trajet par la
+route**, comme celui d'une commande. Dès que le client a choisi ses deux
+lieux, l'écran demande le trajet à la fonction serveur `distance-route`
+(`{ colis: true, origine, latitude, longitude }`), qui interroge Google,
+écrit la distance dans le cache de la base (`distances_route`), et
+seulement ensuite le devis est demandé : `devis_colis` lit la route sans
+avoir changé. L'écran dit « par la route » ou « (estimée) ».
+
+Une course ne bloque jamais sur Google : sans clé, en panne ou plafond
+atteint, le prix reste estimé à vol d'oiseau × coefficient.
+
+Un colis part de n'importe où, et c'est BIZZOO qui paie Google. D'où
+quatre garde-fous :
+
+- la fonction ne mesure un trajet de colis que **pour un compte
+  connecté** : elle vérifie le jeton de l'appelant auprès de
+  l'authentification ;
+- les deux lieux doivent être à moins de 150 km du point BIZZOO ;
+- 40 trajets nouveaux par compte et par jour (`routes_colis_comptes`) ;
+- le plafond du jour commun à toutes les distances (1 000).
+
+Un trajet déjà mesuré (à 50 m près) ne rappelle pas Google.
+
+### À mettre en place
+
+1. La base : `supabase/colis-route.sql`.
+2. La fonction : `supabase functions deploy distance-route --no-verify-jwt`
+   (elle sert aussi aux commandes sans compte ; c'est elle qui exige le
+   compte pour un colis).
+3. Le site et les applications en 4.14.0.

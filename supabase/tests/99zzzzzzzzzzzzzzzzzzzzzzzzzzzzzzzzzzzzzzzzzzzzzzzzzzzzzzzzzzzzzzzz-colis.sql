@@ -173,3 +173,48 @@ select essai.egal((select count(*)::int from public.produits p join public.bouti
                     where b.actif and p.id = 'prod_colis'), 0, '« Colis à livrer » n''est dans aucune boutique ouverte');
 select essai.egal((select genre_commande from public.commandes where id <> :'cmd' order by cree_le desc limit 1), 'produits',
   'une commande ordinaire reste une commande de produits');
+
+select essai.titre('7. (4.14.0) La distance par la route, pour un colis');
+delete from public.distances_route;
+delete from public.routes_colis_comptes;
+set role authenticated;
+select essai.refuse($$select public.route_connue_colis('ffffffff-2222-2222-2222-222222222222', 6.3654, 2.3783, 6.3601, 2.4612)$$,
+  'un compte demande lui-même si une route est connue');
+select essai.refuse($$select public.enregistrer_route_colis('ffffffff-2222-2222-2222-222222222222', 6.3654, 2.3783, 6.3601, 2.4612, 100)$$,
+  'un compte écrit lui-même une distance');
+select essai.refuse($$select * from public.routes_colis_comptes$$, 'un compte lit le compteur');
+reset role;
+select essai.egal(public.route_connue_colis(:CLIENT::uuid, 6.3654, 2.3783, 6.3601, 2.4612) ->> 'distance_m', null,
+  'un trajet jamais mesuré : pas de distance');
+select essai.egal(public.route_connue_colis(:CLIENT::uuid, 6.3654, 2.3783, 6.3601, 2.4612) ->> 'plafond_atteint', 'false',
+  'et le plafond n''est pas atteint');
+select essai.egal(public.route_connue_colis(null, 6.3654, 2.3783, 6.3601, 2.4612) ->> 'invalide', 'true', 'sans compte : refusé');
+select essai.egal(public.route_connue_colis(:CLIENT::uuid, 48.85, 2.35, 6.3601, 2.4612) ->> 'invalide', 'true',
+  'un départ à l''autre bout du monde : refusé');
+select essai.egal(public.route_connue_colis(:CLIENT::uuid, 6.3654, 2.3783, 9.34, 2.63) ->> 'invalide', 'true',
+  'une arrivée à plus de 150 km de BIZZOO : refusée');
+select essai.egal(public.enregistrer_route_colis(:CLIENT::uuid, 48.85, 2.35, 6.3601, 2.4612, 5000) ->> 'ok', 'false',
+  'et rien ne s''écrit pour un tel trajet');
+select public.devis_colis(6.3654, 2.3783, 6.3601, 2.4612, 'moto') as avant \gset
+select essai.egal(:'avant'::jsonb ->> 'calcul', 'vol_oiseau', 'sans route connue : le devis est estimé');
+select essai.egal(public.enregistrer_route_colis(:CLIENT::uuid, 6.3654, 2.3783, 6.3601, 2.4612, 17400) ->> 'ok', 'true',
+  'le serveur écrit le trajet que Google a rendu');
+select public.devis_colis(6.3654, 2.3783, 6.3601, 2.4612, 'moto') as apres \gset
+select essai.egal(:'apres'::jsonb ->> 'calcul', 'route', 'le devis passe par la route');
+select essai.egal((:'apres'::jsonb ->> 'distance_km')::numeric, 17.4, '17,4 km, ceux de la route');
+select essai.egal((:'apres'::jsonb ->> 'frais')::int,
+  (select moto_forfait + ceil(17.4 - livraison_rayon_km)::int * moto_prix_km from public.paiement where id = 1),
+  'et le prix suit la route');
+select essai.egal((public.route_connue_colis(:CLIENT::uuid, 6.36541, 2.37831, 6.36011, 2.46121) ->> 'distance_m')::int, 17400,
+  'à quelques mètres près, le trajet est déjà connu : Google n''est pas rappelé');
+select essai.egal((select nombre from public.routes_colis_comptes where compte = :CLIENT::uuid and jour = current_date), 1,
+  'le trajet est compté sur le compte');
+update public.routes_colis_comptes set nombre = 40 where compte = :CLIENT::uuid;
+select essai.egal(public.route_connue_colis(:CLIENT::uuid, 6.3654, 2.3783, 6.4000, 2.4000) ->> 'plafond_atteint', 'true',
+  '40 trajets nouveaux dans la journée : le compte attend demain');
+select essai.egal(public.route_connue_colis(:L1::uuid, 6.3654, 2.3783, 6.4000, 2.4000) ->> 'plafond_atteint', 'false',
+  'un autre compte n''est pas touché');
+select essai.egal((public.route_connue_colis(:CLIENT::uuid, 6.3654, 2.3783, 6.3601, 2.4612) ->> 'plafond_atteint'), 'false',
+  'et un trajet déjà connu se relit toujours');
+delete from public.distances_route;
+delete from public.routes_colis_comptes;
