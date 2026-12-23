@@ -2397,6 +2397,27 @@ html,body{overscroll-behavior-x:none}
 .co-carte[hidden]{display:none}
 .co-carte .leaflet-control-attribution{font-size:9px}
 
+/* (4.13.0) Livraison de colis : la porte sur l'accueil, l'écran, le reçu. */
+.colis-porte{display:flex;align-items:center;gap:12px;margin:14px 0 0;padding:12px 14px;
+  border:1px solid var(--trait);border-radius:var(--r);background:#fff;color:var(--encre)}
+.colis-porte:active{transform:scale(.99)}
+.colis-porte-tuile{flex:none;display:flex;align-items:center;justify-content:center;width:42px;height:42px;
+  border-radius:12px;background:var(--bleu-50);color:var(--bleu)}
+.colis-porte-mots{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px}
+.colis-porte-mots strong{font-size:14.5px}
+.colis-porte-mots small{font-size:12px;line-height:1.35;color:var(--encre-moyenne)}
+.colis-porte > .ic{flex:none;color:var(--encre-moyenne)}
+.cl-intro{margin:0 0 12px;font-size:13.5px;line-height:1.45;color:var(--encre-moyenne)}
+.cl-prix{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.cl-prix span{font-size:13.5px;color:var(--encre-moyenne)}
+.cl-prix strong{font-size:22px;letter-spacing:-.4px}
+.re-colis{display:flex;flex-direction:column;gap:10px;margin:4px 0 2px}
+.re-colis-point{display:flex;flex-direction:column;gap:1px}
+.re-colis-point small{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;
+  color:var(--encre-moyenne)}
+.re-colis-point strong{font-size:14px}
+.re-colis-point span{font-size:13px;line-height:1.4;color:var(--encre-moyenne)}
+
 /* (3.70.0) L'opérateur suit le numéro : la note qui le dit. */
 .co-mm-note{margin:6px 0 0;font-weight:600;color:var(--orange-texte)}
 .co-mm-note[hidden]{display:none}

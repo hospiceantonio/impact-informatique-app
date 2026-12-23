@@ -477,6 +477,14 @@ const VueAccueil = (() => {
         vedettes.map((r) => tuileCategorie(r.categorie)).join("") + "</nav>";
     }
 
+    /* (4.13.0) FAIRE LIVRER UN COLIS : BIZZOO ne vend pas seulement, elle
+       porte aussi. Un bandeau, sous les catégories, mène à l'écran. */
+    html += '<a class="colis-porte" href="#/colis">' +
+      '<span class="colis-porte-tuile">' + UI.icone("boite") + "</span>" +
+      '<span class="colis-porte-mots"><strong>Faire livrer un colis</strong>' +
+        "<small>Un livreur BIZZOO le récupère et le livre où vous voulez.</small></span>" +
+      UI.icone("chevron", "ic-sm") + "</a>";
+
     /* L'OFFRE DU JOUR ET LA PUBLICITÉ, AVANT LES BOUTIQUES. Pas de
        ventes flash ici : une vente flash appartient à la boutique qui la
        fait, et s'annonce sur son écran à elle. Ce que BIZZOO met en

@@ -202,6 +202,12 @@ create or replace function public.point_retrait_course(commande text,
   out lat double precision, out lng double precision)
 language plpgsql stable security definer set search_path = public as $$
 begin
+  -- (4.13.0) Un colis à faire porter : là où le client a dit de le prendre.
+  select (to_jsonb(c) -> 'colis_fiche' -> 'retrait' ->> 'latitude')::double precision,
+         (to_jsonb(c) -> 'colis_fiche' -> 'retrait' ->> 'longitude')::double precision
+    into lat, lng
+    from public.commandes c where c.id = commande and to_jsonb(c) ->> 'genre_commande' = 'colis';
+  if lat is not null and lng is not null then return; end if;
   select b.latitude, b.longitude into lat, lng
     from public.commande_lignes l join public.boutiques b on b.id = l.boutique_id
    where l.commande_id = commande and l.etat <> 'annulee'

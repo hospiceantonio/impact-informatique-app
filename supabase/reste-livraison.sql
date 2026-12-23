@@ -904,9 +904,11 @@ declare
   part numeric;
   frais numeric;
   reste numeric;
+  col  jsonb;   -- (4.13.0) un colis à faire porter, et non une commande
 begin
   select * into c from public.commandes where id = commande;
   if not found then return null; end if;
+  col := case when to_jsonb(c) ->> 'genre_commande' = 'colis' then to_jsonb(c) -> 'colis_fiche' end;
   select * into b from public.boutiques where id = boutique;
   select sum(l.prix * l.quantite) filter (where l.boutique_id = boutique),
          sum(l.prix * l.quantite)
@@ -929,12 +931,27 @@ begin
     frais := case when coalesce(brut, 0) = coalesce(tout, 0) then coalesce(c.frais_livraison, 0)
                   else round(coalesce(c.frais_livraison, 0) * coalesce(brut, 0) / nullif(tout, 0)) end;
   end if;
+  -- (4.13.0) Un colis : rien à payer que la course, et elle l'est en entier.
+  if col is not null then part := coalesce(c.total, 0); end if;
   return jsonb_build_object(
     'numero', c.numero,
+    -- (4.13.0) Ce qu'il y a à porter, tel que le client l'a décrit.
+    'colis', case when col is not null
+                  then jsonb_build_object('description', coalesce(col ->> 'description', '')) end,
     -- (3.70.0) Où récupérer la commande, tel que l'équipe l'a saisi
     -- (« Faire livrer ») ; vide pour une commande de l'application.
-    'lieu_retrait', coalesce(c.lieu_retrait, ''),
-    'retrait', jsonb_build_object(
+    -- (4.13.0) Un colis : son lieu est dans « retrait », plus bas, pas ici.
+    'lieu_retrait', case when col is not null then '' else coalesce(c.lieu_retrait, '') end,
+    -- (4.13.0) Un colis se récupère chez qui le client a dit, pas en boutique.
+    'retrait', case when col is not null then jsonb_build_object(
+      'boutique', coalesce(nullif(col -> 'retrait' ->> 'nom', ''), 'Expéditeur'),
+      'adresse', coalesce(col -> 'retrait' ->> 'adresse', ''),
+      'tel', coalesce(col -> 'retrait' ->> 'tel', ''),
+      'indicatif', coalesce(nullif(col -> 'retrait' ->> 'indicatif', ''), '229'),
+      'whatsapp', coalesce(col -> 'retrait' ->> 'tel', ''),
+      'latitude', col -> 'retrait' -> 'latitude', 'longitude', col -> 'retrait' -> 'longitude',
+      'vendeurs', '[]'::jsonb)
+    else jsonb_build_object(
       'boutique', coalesce(b.nom, ''), 'adresse', coalesce(b.adresse, ''),
       'tel', coalesce(nullif(b.tel, ''), b.whatsapp, ''), 'indicatif', coalesce(nullif(b.indicatif, ''), '229'),
       -- (3.70.0) Pour « Écrire à la boutique sur WhatsApp ».
@@ -942,11 +959,15 @@ begin
       'latitude', b.latitude, 'longitude', b.longitude,
       -- (3.78.0) Boutique à vendeurs multiples : chaque vendeur chez qui
       -- récupérer, avec SON lieu, son numéro et ses articles.
-      'vendeurs', public.vendeurs_retrait(commande, boutique)),
+      'vendeurs', public.vendeurs_retrait(commande, boutique)) end,
     'livraison', jsonb_build_object(
-      'nom', coalesce(c.client_nom, ''), 'adresse', coalesce(c.client_adresse, ''),
-      'note', coalesce(c.note, ''), 'tel', coalesce(c.client_tel, ''),
-      'indicatif', coalesce(nullif(c.client_indicatif, ''), '229'),
+      -- (4.13.0) Un colis va à son destinataire, qui n'est pas forcément
+      -- celui qui a payé la course.
+      'nom', coalesce(nullif(col -> 'destinataire' ->> 'nom', ''), c.client_nom, ''),
+      'adresse', coalesce(nullif(col -> 'destinataire' ->> 'adresse', ''), c.client_adresse, ''),
+      'note', coalesce(c.note, ''),
+      'tel', coalesce(nullif(col -> 'destinataire' ->> 'tel', ''), c.client_tel, ''),
+      'indicatif', coalesce(nullif(col -> 'destinataire' ->> 'indicatif', ''), nullif(c.client_indicatif, ''), '229'),
       -- (3.64.0) Le point exact où livrer, quand le client l'a donné.
       'latitude', c.livraison -> 'destination' -> 'latitude',
       'longitude', c.livraison -> 'destination' -> 'longitude'),

@@ -1286,6 +1286,9 @@ const Compte = (() => {
       reste: l.restes ? Math.max(0, Number(l.restes.reste) || 0) : 0,
       frais_livraison: Math.max(0, Number(l.frais_livraison) || 0),
       livraison: l.livraison && typeof l.livraison === "object" ? l.livraison : null,
+      /* (4.13.0) Un colis à faire porter : où le prendre, à qui le livrer. */
+      genre_commande: l.genre_commande === "colis" ? "colis" : "produits",
+      colis_fiche: l.colis_fiche && typeof l.colis_fiche === "object" ? l.colis_fiche : null,
       client: {
         nom: l.client_nom || "", tel: l.client_tel || "",
         indicatif: l.client_indicatif || "229",
@@ -1329,7 +1332,23 @@ const Compte = (() => {
   const CHAMPS_HEURES = ",heures_etapes";
   let avecHeures = true;
 
+  /* (4.13.0) La livraison de colis : une base d'avant n'a pas ces colonnes. */
+  const CHAMPS_COLIS = ",genre_commande,colis_fiche";
+  let avecColis = true;
+
   async function lireCommandes(suite) {
+    if (avecColis) {
+      try {
+        return await lireCommandesSansColis(CHAMPS_COLIS + suite);
+      } catch (err) {
+        if (!/genre_commande|colis_fiche/i.test(err.message || "")) throw err;
+        avecColis = false;
+      }
+    }
+    return lireCommandesSansColis(suite);
+  }
+
+  async function lireCommandesSansColis(suite) {
     if (avecHeures) {
       try {
         return await lireCommandesSansHeures(CHAMPS_HEURES + suite);

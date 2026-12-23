@@ -731,6 +731,20 @@ const Paiement = (() => {
     }
   }
 
+  /* ---------- (4.13.0) Livraison de colis ----------
+     Le prix d'une course d'un lieu à l'autre, tel que la base le compte,
+     puis la demande elle-même : une commande d'un genre à part, qui se
+     paie et se suit comme les autres. */
+  const devisColis = (de, a, vehicule) => rpc("devis_colis", {
+    de_lat: Number(de.latitude), de_lng: Number(de.longitude),
+    a_lat: Number(a.latitude), a_lng: Number(a.longitude),
+    vehicule: vehicule === "tricycle" ? "tricycle" : "moto",
+  });
+  const creerColis = (demandeur, retrait, destinataire, description, vehicule) => rpc("creer_colis", {
+    demandeur, retrait, destinataire, description: description || "",
+    vehicule: vehicule === "tricycle" ? "tricycle" : "moto",
+  });
+
   /**
    * « Ce code vaut-il quelque chose sur ce panier-ci ? »
    *
@@ -854,7 +868,7 @@ const Paiement = (() => {
     tauxAcompte, acompteDe, fraisLivraison, apercu,
     livraisonAuKm, tarifs, devis, vehiculePanier, phraseTarif, destination, choisirDestination,
     demanderRoute, attendreRoute, manquants,
-    creerCommande, verifierCode, payer, ouvrirFeexpay, verifierFeexpay, annulerCommande,
+    creerCommande, devisColis, creerColis, verifierCode, payer, ouvrirFeexpay, verifierFeexpay, annulerCommande,
     signalerTransaction, suivre, heuresSuivies, contester, attendreConfirmation, livreurs,
     soldeParrain, demanderRetrait, lives,
   };

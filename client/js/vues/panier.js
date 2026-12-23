@@ -2032,6 +2032,15 @@ const VuePanier = (() => {
     { cle: "remise", mot: "Livrée" },
   ];
 
+  /* (4.13.0) UN COLIS À FAIRE PORTER n'est ni vu ni préparé par une
+     boutique : payé, il attend son livreur, qui le récupère puis le livre. */
+  const ETAPES_COLIS = [
+    { cle: "preparee", mot: "Course payée" },
+    { cle: "en_livraison", mot: "Colis récupéré" },
+    { cle: "remise", mot: "Livré" },
+  ];
+  const estColis = (commande) => !!commande && commande.genre_commande === "colis";
+
   /** « 09:36 » aujourd'hui, « 12 nov. 09:36 » un autre jour ; rien sans heure. */
   function heureEtape(quand) {
     const d = new Date(quand || "");
@@ -2049,9 +2058,12 @@ const VuePanier = (() => {
     if (commande.etat !== "payee" || !g.etat) return "";
     if (g.etat === "annulee") {
       return '<div class="re-suivi re-suivi-annule">' + UI.icone("fermer", "ic-sm") +
-        "<span>Cette boutique a annulé sa part de la commande.</span></div>";
+        "<span>" + (estColis(commande) ? "Cette course a été annulée."
+          : "Cette boutique a annulé sa part de la commande.") + "</span></div>";
     }
-    const rang = ETAPES.findIndex((e) => e.cle === g.etat);
+    const colis = estColis(commande);
+    const etapes = colis ? ETAPES_COLIS : ETAPES;
+    const rang = Math.max(0, etapes.findIndex((e) => e.cle === g.etat));
     const remise = g.etat === "remise";
     const connecte = typeof Compte !== "undefined" && Compte.connecte();
 
@@ -2063,7 +2075,7 @@ const VuePanier = (() => {
     const heures = g.heures || {};
     return '<div class="re-suivi">' +
       '<ol class="re-frise">' +
-      ETAPES.map((e, i) => {
+      etapes.map((e, i) => {
         const h = i <= rang ? heureEtape(heures[e.cle]) : "";
         return '<li class="re-etape' + (i <= rang ? " faite" : "") + (i === rang ? " courante" : "") + '">' +
           '<span class="re-puce">' + (i <= rang ? UI.icone("check", "ic-sm") : "") + "</span>" +
@@ -2074,7 +2086,8 @@ const VuePanier = (() => {
       "</ol>" +
       (remise && g.confirme
         ? '<div class="re-recu">' + UI.icone("check", "ic-sm") +
-          "<span>Vous avez confirmé avoir reçu cette commande.</span></div>"
+          "<span>" + (colis ? "Vous avez confirmé que le colis est bien arrivé."
+            : "Vous avez confirmé avoir reçu cette commande.") + "</span></div>"
         /* (3.63.0) SANS COMPTE, PAS DE SIGNATURE : « J'ai bien reçu » est
            la parole du client, et la base ne l'accepte que d'un compte.
            On dit comment la donner plutôt que de montrer un bouton qui
@@ -2086,10 +2099,13 @@ const VuePanier = (() => {
         : remise
           ? '<button type="button" class="btn btn-clair re-confirmer" ' +
               'data-boutique="' + Utils.echapper(g.boutique.id || "") + '">' +
-              UI.icone("check") + "J'ai bien reçu</button>" +
-            '<p class="aide" style="margin:8px 0 0">La boutique a déclaré vous avoir ' +
+              UI.icone("check") + (colis ? "Le colis est bien arrivé" : "J'ai bien reçu") + "</button>" +
+            '<p class="aide" style="margin:8px 0 0">' + (colis
+              ? "Le livreur a déclaré avoir remis le colis. Confirmez-le pour clore la course — et " +
+                "n'hésitez pas à ouvrir une réclamation si ce n'est pas le cas.</p>"
+              : "La boutique a déclaré vous avoir " +
               "remis cette commande. Confirmez-le pour clore de votre côté — et " +
-              "n'hésitez pas à ouvrir une réclamation si ce n'est pas le cas.</p>"
+              "n'hésitez pas à ouvrir une réclamation si ce n'est pas le cas.</p>")
           : "") +
     "</div>";
   }
@@ -2164,7 +2180,20 @@ const VuePanier = (() => {
        « paiement en cours » : afficher la coche avant, ce serait annoncer
        une commande que les boutiques n'ont peut-être jamais reçue. */
     const connecte = typeof Compte !== "undefined" && Compte.connecte();
-    const heros = payee
+    /* (4.13.0) Un colis à faire porter : le reçu parle de la course, pas
+       d'une boutique. */
+    const colis = estColis(commande);
+    const fiche = (colis && commande.colis_fiche) || {};
+    const heros = payee && colis
+      ? '<section class="re-heros" aria-live="polite">' +
+          '<div class="re-heros-rond">' + confettis() + UI.icone("check") + "</div>" +
+          "<h2>Course confirmée !</h2>" +
+          "<p>Votre demande est proposée aux livreurs BIZZOO. Vous serez prévenu dès qu'un livreur " +
+            "la prend, puis à chaque étape, jusqu'à la livraison.</p>" +
+          '<a class="btn" href="#/mes-commandes">Voir mes commandes</a>' +
+          '<a class="btn btn-clair" href="#/">Retour à l\'accueil</a>' +
+        "</section>"
+      : payee
       ? '<section class="re-heros" aria-live="polite">' +
           '<div class="re-heros-rond">' + confettis() + UI.icone("check") + "</div>" +
           "<h2>Commande confirmée !</h2>" +
@@ -2193,8 +2222,8 @@ const VuePanier = (() => {
         '<div class="re-montant">' +
           Utils.echapper(Utils.fmtMontant(commande.total, commande.devise)) + "</div>" +
         (Number(commande.frais_livraison) > 0
-          ? '<div class="re-frais">dont ' + fmt(Number(commande.frais_livraison)) +
-              " de frais de livraison" + motLivraison(commande.livraison) + "</div>"
+          ? '<div class="re-frais">' + (colis ? "Prix de la course" : "dont " + fmt(Number(commande.frais_livraison)) +
+              " de frais de livraison") + motLivraison(commande.livraison) + "</div>"
           : "") +
         /* Ce qui se paie en ligne, puis à la porte. Avant le versement,
            l'acompte est « à payer » ; après, c'est ce que l'agrégateur a
@@ -2222,13 +2251,16 @@ const VuePanier = (() => {
       (payee
         ? '<div class="carte pa-confirme">' + UI.icone("check") +
             "<div><strong>" + (reste > 0 ? "Acompte reçu." : "Paiement confirmé.") + "</strong> " +
-            (groupes.length > 1
+            (colis
+              ? "Le livreur qui prend la course appelle la personne qui remet le colis, puis celle qui le reçoit. " +
+                "Rien à payer à la livraison.</div></div>"
+              : (groupes.length > 1
               ? "Les boutiques concernées ont reçu votre commande dans leur compte. " +
                 "Elles vous rappellent au "
               : "La boutique a reçu votre commande dans son compte. Elle vous rappelle au ") +
             Utils.echapper(Compte.telAffichage(commande.client.tel, commande.client.indicatif)) +
             " pour la remise." +
-            (reste > 0 ? " Le reste se paie à la livraison par MoMoPay, pas en espèces." : "") + "</div></div>"
+            (reste > 0 ? " Le reste se paie à la livraison par MoMoPay, pas en espèces." : "") + "</div></div>")
         /* L'ATTENTE NE CONCERNE QU'UNE COMMANDE À PAYER. Le sablier
            tournait aussi sur une commande au paiement non abouti, ou
            annulée, où plus rien n'arrivera — et répétait « Ne payez pas
@@ -2238,9 +2270,9 @@ const VuePanier = (() => {
 
       groupes.map((g) =>
         '<div class="carte pa-groupe">' +
-          '<div class="pa-groupe-titre">' + UI.icone("magasin", "ic-sm") +
-            "<span>" + Utils.echapper(g.boutique.nom || "Boutique") + "</span></div>" +
-          g.lignes.map((l) =>
+          '<div class="pa-groupe-titre">' + UI.icone(colis ? "boite" : "magasin", "ic-sm") +
+            "<span>" + Utils.echapper(colis ? "Livraison de colis" : (g.boutique.nom || "Boutique")) + "</span></div>" +
+          (colis ? trajetColis(fiche, commande) : g.lignes.map((l) =>
             '<div class="re-ligne"><span>' + Utils.echapper(l.produit.nom) +
               ((l.accompagnements || []).length
                 ? " " + Utils.echapper("+ " + l.accompagnements.map((a) => a.quantite + " " + a.nom).join(" + "))
@@ -2252,7 +2284,7 @@ const VuePanier = (() => {
               Utils.echapper(Utils.fmtMontant((l.prixUnitaire || l.produit.prix) * l.quantite, commande.devise)) +
             "</strong></div>").join("") +
           '<div class="pa-sous-total"><span>Sous-total</span><strong>' +
-            Utils.echapper(Utils.fmtMontant(g.montant, commande.devise)) + "</strong></div>" +
+            Utils.echapper(Utils.fmtMontant(g.montant, commande.devise)) + "</strong></div>") +
           /* Plusieurs boutiques livrent chacune leur part : chacune
              encaisse la sienne, et le client doit savoir combien donner
              à qui. */
@@ -2273,7 +2305,7 @@ const VuePanier = (() => {
             : "") +
         "</div>").join("") +
 
-      (payee
+      (payee && !colis
         ? '<div class="carte">' +
             '<div class="carte-titre">Prévenir la boutique</div>' +
             '<p class="aide" style="margin:0 0 12px">Facultatif : elle a déjà votre commande. ' +
@@ -2289,11 +2321,29 @@ const VuePanier = (() => {
           '<div class="btn-rangee">' +
             '<a class="btn btn-clair" href="#/mes-commandes">' + UI.icone("boite") +
               "Mes commandes</a>" +
-            '<a class="btn btn-clair" href="#/">Continuer mes achats</a>' +
+            '<a class="btn btn-clair" href="#/">' + (colis ? "Retour à l'accueil" : "Continuer mes achats") + "</a>" +
           "</div>" +
         "</div>");
     if (payee) remplirLivreurs(vue, commande);
     if (payee && reste > 0) remplirEncaissements(vue, commande);
+  }
+
+  /** (4.13.0) Le trajet d'un colis : où il se récupère, à qui il va. */
+  function trajetColis(fiche, commande) {
+    const point = (titre, x) => {
+      if (!x) return "";
+      const tel = x.tel ? Compte.telAffichage(x.tel, x.indicatif || "229") : "";
+      return '<div class="re-colis-point"><small>' + Utils.echapper(titre) + "</small>" +
+        "<strong>" + Utils.echapper(x.nom || "") + "</strong>" +
+        "<span>" + Utils.echapper([x.adresse || "", tel].filter(Boolean).join(" — ")) + "</span></div>";
+    };
+    return '<div class="re-colis">' +
+      point("Récupérer chez", fiche.retrait) +
+      point("Livrer à", fiche.destinataire) +
+      (fiche.description
+        ? '<div class="re-colis-point"><small>Colis</small><span>' + Utils.echapper(fiche.description) + "</span></div>"
+        : "") +
+    "</div>";
   }
 
   /* -----------------------------------------------------
@@ -2753,5 +2803,10 @@ const VuePanier = (() => {
     "</div>";
   }
 
-  return { afficher, commander, recu, mesCommandes };
+  return {
+    afficher, commander, recu, mesCommandes,
+    /* (4.13.0) L'opérateur et le numéro qui paie, pour l'écran « Livraison
+       de colis » : le même bloc, la même lecture. */
+    mobileMoney: { html: choixMobileMoney, lire: lireMobileMoney, brancher: brancherMobileMoney },
+  };
 })();
