@@ -19,6 +19,11 @@
         ce que rend cette fonction n'est qu'un aperçu pour l'écran, et
         l'application ne peut pas écrire une distance de son choix.
 
+   (4.14.0) UN COLIS À FAIRE PORTER part de n'importe où : { colis: true }
+   mesure d'un lieu à l'autre, mais POUR UN COMPTE CONNECTÉ seulement —
+   c'est BIZZOO qui paie Google. Le jeton de l'appelant est vérifié auprès
+   de l'authentification ; la base borne les lieux, et compte par compte.
+
    SANS CLÉ, ELLE NE FAIT RIEN : { actif: false }, et tout continue à vol
    d'oiseau × coefficient. Google injoignable, refus, plafond du jour
    atteint : même chose — une commande ne bloque jamais sur Google.
@@ -77,6 +82,25 @@ type Connue = {
   plafond_atteint?: boolean;
 };
 
+/** (4.14.0) Le compte derrière un jeton, selon l'authentification ; null
+    sans jeton valable. */
+async function compteDe(requete: Request): Promise<string | null> {
+  const jeton = requete.headers.get("Authorization") ?? "";
+  if (!/^Bearer\s+\S+\.\S+\.\S+/.test(jeton)) return null;
+  try {
+    const r = await fetch(BASE + "/auth/v1/user", {
+      headers: { "apikey": SERVICE, "Authorization": jeton },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!r.ok) return null;
+    const u = await r.json().catch(() => null) as { id?: unknown } | null;
+    const id = String(u?.id ?? "");
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) ? id : null;
+  } catch (_) {
+    return null;
+  }
+}
+
 /** À vol d'oiseau, en km (haversine) : de quoi refuser un trajet absurde. */
 function volOiseauKm(a: { latitude: number; longitude: number }, b: { latitude: number; longitude: number }): number {
   const rad = (x: number) => x * Math.PI / 180;
@@ -126,7 +150,8 @@ Deno.serve(sousOrigine(async (requete) => {
   if (!BASE || !SERVICE) return json({ actif: false, message: "Fonction mal réglée." }, 500);
 
   const corps = await requete.json().catch(() => ({})) as {
-    latitude?: unknown; longitude?: unknown; origine?: { latitude?: unknown; longitude?: unknown } };
+    latitude?: unknown; longitude?: unknown; origine?: { latitude?: unknown; longitude?: unknown };
+    colis?: unknown };
   const latitude = Number(corps.latitude);
   const longitude = Number(corps.longitude);
   if (!Number.isFinite(latitude) || !Number.isFinite(longitude) ||
@@ -143,8 +168,21 @@ Deno.serve(sousOrigine(async (requete) => {
     return json({ actif: true, distance_km: null, message: "Position invalide." }, 400);
   }
 
+  /* (4.14.0) Un colis : il faut un départ, et un compte connecté. Sans
+     l'un ou l'autre, pas de distance — l'écran garde son estimation. */
+  const colis = corps.colis === true;
+  let compte: string | null = null;
+  if (colis) {
+    if (!o) return json({ actif: true, distance_km: null, message: "Position invalide." }, 400);
+    compte = await compteDe(requete);
+    if (!compte) return json({ actif: true, distance_km: null, message: "Connexion requise." }, 401);
+  }
+
   try {
-    const connue = (o
+    const connue = (colis
+      ? await base("route_connue_colis", { qui: compte, de_lat: o!.latitude, de_lng: o!.longitude,
+                                           a_lat: latitude, a_lng: longitude })
+      : o
       ? await base("route_connue_trajet", { de_lat: o.latitude, de_lng: o.longitude, a_lat: latitude, a_lng: longitude })
       : await base("route_connue", { latitude, longitude })) as Connue | null;
     if (connue && o && connue.vol_oiseau_km === undefined) connue.vol_oiseau_km = volOiseauKm(o, { latitude, longitude });
@@ -163,7 +201,10 @@ Deno.serve(sousOrigine(async (requete) => {
     }
     const m = await trajetGoogle(connue.origine, { latitude, longitude });
     if (!m) return json({ actif: true, distance_km: null, message: "Google n'a pas rendu de trajet." });
-    if (o) {
+    if (colis) {
+      await base("enregistrer_route_colis", { qui: compte, de_lat: o!.latitude, de_lng: o!.longitude,
+                                              a_lat: latitude, a_lng: longitude, distance_m: m });
+    } else if (o) {
       await base("enregistrer_route_trajet", { de_lat: o.latitude, de_lng: o.longitude,
                                                a_lat: latitude, a_lng: longitude, distance_m: m });
     } else {

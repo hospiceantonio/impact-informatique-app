@@ -18,6 +18,9 @@
         d'une boutique ; le panier du client n'est pas touché ;
      6. le reçu d'une course payée, relue en base : « Course
         confirmée ! », ses propres étapes, « Le colis est bien arrivé » ;
+     8. (4.14.0) la route : le serveur la mesure au nom du compte AVANT
+        le devis, et l'écran dit « par la route » ; s'il n'y arrive pas,
+        le devis reste estimé ;
      7. une base d'avant : l'écran dit que le service n'est pas ouvert,
         et « Mes commandes » se lit toujours.
 
@@ -60,7 +63,7 @@ const FICHE_COLIS = {
   destinataire: { nom: "Maman Sika", tel: "0196000022", indicatif: "229", adresse: "Akpakpa", latitude: 6.3601, longitude: 2.4612 },
   description: "Un carton de livres", vehicule: "moto",
 };
-const DEVIS = (vehicule) => ({ colis: true, vehicule, distance_km: 13.2, calcul: "vol_oiseau", rayon_km: 10,
+const DEVIS = (vehicule, route) => ({ colis: true, vehicule, distance_km: 13.2, calcul: route ? "route" : "vol_oiseau", rayon_km: 10,
   km_factures: 4, forfait: vehicule === "tricycle" ? 4000 : 1000, prix_km: vehicule === "tricycle" ? 500 : 100,
   frais: vehicule === "tricycle" ? 6000 : 1400 });
 
@@ -112,7 +115,7 @@ async function ouvrir(o = {}) {
     });
   }, { session: o.connecte === false ? null : SESSION });
 
-  const note = { devis: [], creer: [], feexpay: [], lectures: [] };
+  const note = { devis: [], creer: [], feexpay: [], lectures: [], route: [], ordre: [] };
   const json = (route, status, corps) =>
     route.fulfill({ status, contentType: "application/json", body: JSON.stringify(corps) });
 
@@ -143,7 +146,13 @@ async function ouvrir(o = {}) {
       note.feexpay.push(corps);
       return json(route, 200, { ok: true, reference: "REF-COLIS-1" });
     }
-    if (fn === "distance-route") return json(route, 200, { actif: false });
+    if (fn === "distance-route") {
+      note.route.push({ corps, jeton: req.headers().authorization || "" });
+      note.ordre.push("route");
+      if (o.route === "panne") return json(route, 200, { actif: true, distance_km: null, message: "Google n'a pas rendu de trajet." });
+      if (o.route) return json(route, 200, { actif: true, distance_km: 13.2, cache: false });
+      return json(route, 200, { actif: false });
+    }
     return json(route, 200, {});
   });
   await page.route("**/rest/v1/**", (r) => {
@@ -157,7 +166,8 @@ async function ouvrir(o = {}) {
     if (c === "rpc/devis_colis") {
       if (o.avant) return absente("devis_colis");
       note.devis.push(corps);
-      return d(DEVIS(corps.vehicule));
+      note.ordre.push("devis");
+      return d(DEVIS(corps.vehicule, o.route === true));
     }
     if (c === "rpc/creer_colis") {
       if (o.avant) return absente("creer_colis");
@@ -381,6 +391,36 @@ titre("6. Le reçu d'une course payée, relue en base");
   const t = await texte(page);
   ok(/Le colis est bien arrivé/.test(t), "remis : « Le colis est bien arrivé » à confirmer");
   ok(/Le livreur a déclaré avoir remis le colis/.test(t), "et l'explication parle du livreur");
+  sansErreur(erreurs);
+  await ctx.close();
+}
+
+titre("8. (4.14.0) La distance par la route");
+{
+  const { page, ctx, erreurs, note } = await ouvrir({ route: true });
+  await aller(page, "#/colis");
+  await choisirLieu(page, "retrait", "Agla");
+  await choisirLieu(page, "dest", "Akpakpa");
+  ok(note.route.length === 1, "la route est demandée au serveur, une fois");
+  const q = note.route[0] || {};
+  ok(q.corps && q.corps.colis === true && q.corps.origine && q.corps.origine.latitude === 6.3654 &&
+     q.corps.latitude === 6.3601 && q.corps.longitude === 2.4612, "pour un colis : du lieu de récupération au lieu de livraison");
+  ok(/^Bearer .+\..+\..+/.test(q.jeton || ""), "au nom du compte connecté");
+  ok(note.ordre.join(",") === "route,devis", "la route d'abord, le devis ensuite");
+  ok(/13,2 km par la route, à moto/.test(await texte(page)), "l'écran dit « par la route »");
+  await page.click('#cl-vehicules [data-vehicule="tricycle"]');
+  await page.waitForTimeout(600);
+  ok(note.route.length === 1 && note.devis.length === 2, "changer de véhicule ne redemande pas la route");
+  sansErreur(erreurs);
+  await ctx.close();
+}
+{
+  const { page, ctx, erreurs, note } = await ouvrir({ route: "panne" });
+  await aller(page, "#/colis");
+  await choisirLieu(page, "retrait", "Agla");
+  await choisirLieu(page, "dest", "Akpakpa");
+  ok(note.route.length === 1 && note.devis.length === 1, "Google ne répond pas : le devis est demandé quand même");
+  ok(/13,2 km \(estimée\)/.test(await texte(page)) && /1 400 FCFA/.test(await texte(page)), "et le prix s'affiche, estimé");
   sansErreur(erreurs);
   await ctx.close();
 }

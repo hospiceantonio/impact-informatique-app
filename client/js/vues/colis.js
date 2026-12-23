@@ -233,6 +233,11 @@ const VueColis = (() => {
     majPrix(vue);
     if (!a || !b) return;
     try {
+      /* (4.14.0) La route d'abord : le serveur la mesure et l'écrit dans la
+         base, et le devis qui suit la lit. S'il n'y arrive pas, le devis
+         reste estimé — jamais bloqué. */
+      await Paiement.routeColis(a, b);
+      if (moiCeTour !== tour) return;
       const d = await Paiement.devisColis(a, b, etat.vehicule);
       if (moiCeTour !== tour) return;
       if (!d) devisErreur = "La livraison de colis n'est pas encore en service.";

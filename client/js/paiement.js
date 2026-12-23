@@ -230,6 +230,45 @@ const Paiement = (() => {
     return promesse;
   }
 
+  /* (4.14.0) LA ROUTE D'UN COLIS, d'un lieu quelconque à un autre : la
+     même fonction serveur, mais au nom du compte connecté — elle ne mesure
+     pour personne d'autre. Elle écrit la distance dans la base ; c'est le
+     devis (« devis_colis ») qui s'en sert. Ici, on attend seulement qu'elle
+     ait fini — ou renoncé : le devis reste alors estimé. */
+  const routesColis = new Map();
+  async function routeColis(de, a) {
+    if (routeInactive || !valable(de) || !valable(a) || memeCase(de, a)) return null;
+    const k = cleRoute(de, a);
+    if (routesColis.has(k)) return routesColis.get(k);
+    const c = Catalogue.configuration();
+    const t = typeof Compte !== "undefined" ? await Compte.jeton() : "";
+    if (!c || !t) return null;
+    const arret = new AbortController();
+    const minuteur = setTimeout(() => arret.abort(), 9000);
+    try {
+      const r = await fetch(c.url + "/functions/v1/distance-route", {
+        method: "POST",
+        headers: { "apikey": c.cle, "Content-Type": "application/json", "Authorization": "Bearer " + t },
+        body: JSON.stringify({ colis: true,
+                               origine: { latitude: Number(de.latitude), longitude: Number(de.longitude) },
+                               latitude: Number(a.latitude), longitude: Number(a.longitude) }),
+        signal: arret.signal,
+      });
+      if (r.status === 404) { routeInactive = true; return null; }
+      const d = await r.json().catch(() => null);
+      if (!d) return null;
+      if (d.actif === false) { routeInactive = true; return null; }
+      const km = typeof d.distance_km === "number" && d.distance_km > 0 ? d.distance_km : null;
+      /* Une distance obtenue ne se redemande pas ; un refus passager, si. */
+      if (km !== null) routesColis.set(k, km);
+      return km;
+    } catch (_) {
+      return null;
+    } finally {
+      clearTimeout(minuteur);
+    }
+  }
+
   /** Un tronçon, en km au mètre près : par la route si on la connaît (on la
       demande sinon), à vol d'oiseau × coefficient en attendant. */
   function troncon(t, o, d) {
@@ -868,7 +907,7 @@ const Paiement = (() => {
     tauxAcompte, acompteDe, fraisLivraison, apercu,
     livraisonAuKm, tarifs, devis, vehiculePanier, phraseTarif, destination, choisirDestination,
     demanderRoute, attendreRoute, manquants,
-    creerCommande, devisColis, creerColis, verifierCode, payer, ouvrirFeexpay, verifierFeexpay, annulerCommande,
+    creerCommande, devisColis, creerColis, routeColis, verifierCode, payer, ouvrirFeexpay, verifierFeexpay, annulerCommande,
     signalerTransaction, suivre, heuresSuivies, contester, attendreConfirmation, livreurs,
     soldeParrain, demanderRetrait, lives,
   };
