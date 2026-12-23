@@ -79,5 +79,21 @@
  "Sécurité : limite de demandes atteinte": "Security: request limit reached",
  "Sécurité : code de connexion raté cinq fois": "Security: sign-in code failed five times",
  "Sécurité : nouveau superadministrateur": "Security: new super administrator",
- "Trop de demandes en peu de temps. Patientez quelques minutes, puis réessayez.": "Too many requests in a short time. Please wait a few minutes, then try again."
+ "Trop de demandes en peu de temps. Patientez quelques minutes, puis réessayez.": "Too many requests in a short time. Please wait a few minutes, then try again.",
+ "Ce compte est un compte de l'équipe BIZZOO, pas un compte client. Pour faire livrer un colis, connectez-vous avec un compte client.": "This account is a BIZZOO team account, not a customer account. To send a parcel, log in with a customer account.",
+ "Connectez-vous à votre compte BIZZOO pour faire livrer un colis.": "Log in to your BIZZOO account to send a parcel.",
+ "Indiquez l'adresse où livrer le colis.": "Enter the address where the parcel is to be delivered.",
+ "Indiquez l'adresse où récupérer le colis.": "Enter the address where the parcel is to be picked up.",
+ "Indiquez le nom de la personne qui reçoit le colis.": "Enter the name of the person receiving the parcel.",
+ "Indiquez le numéro de la personne chez qui récupérer le colis.": "Enter the number of the person the parcel is picked up from.",
+ "Indiquez le numéro de la personne qui reçoit le colis.": "Enter the number of the person receiving the parcel.",
+ "Indiquez où livrer le colis : cherchez le lieu ou touchez la carte.": "Tell us where to deliver the parcel: search for the place or tap the map.",
+ "Indiquez où récupérer le colis : cherchez le lieu ou touchez la carte.": "Tell us where to pick up the parcel: search for the place or tap the map.",
+ "La livraison de colis n'est pas encore en service.": "Parcel delivery is not available yet.",
+ "Le lieu de récupération et le lieu de livraison sont au même endroit.": "The pickup place and the delivery place are the same.",
+ "Le prix de cette course n'a pas pu être calculé. Réessayez.": "The price of this delivery could not be calculated. Try again.",
+ "Le véhicule : moto ou tricycle.": "The vehicle: motorbike or tricycle.",
+ "Un numéro de téléphone est nécessaire pour vous joindre.": "A phone number is needed to reach you.",
+ "Une livraison de colis se demande depuis l'écran « Livraison ».": "A parcel delivery is requested from the “Delivery” screen.",
+ "Colis à livrer": "Parcel to deliver"
 }

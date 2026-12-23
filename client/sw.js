@@ -5,7 +5,7 @@
    après le premier affichage.
    Incrémenter VERSION à chaque mise à jour des fichiers.
    ========================================================= */
-const VERSION = "impact-client-v152";
+const VERSION = "impact-client-v153";
 const CACHE_PHOTOS = "impact-client-photos-v1";
 
 const FICHIERS = [
@@ -69,6 +69,7 @@ const FICHIERS = [
   "./js/vues/produit.js",
   "./js/vues/produits.js",
   "./js/vues/panier.js",
+  "./js/vues/colis.js",
   "./js/vues/recherche.js",
   "./js/vues/infos.js",
   "./js/vues/compte.js",

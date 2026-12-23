@@ -4572,9 +4572,11 @@ declare
   part numeric;
   frais numeric;
   reste numeric;
+  col  jsonb;   -- (4.13.0) un colis à faire porter, et non une commande
 begin
   select * into c from public.commandes where id = commande;
   if not found then return null; end if;
+  col := case when to_jsonb(c) ->> 'genre_commande' = 'colis' then to_jsonb(c) -> 'colis_fiche' end;
   select * into b from public.boutiques where id = boutique;
   select sum(l.prix * l.quantite) filter (where l.boutique_id = boutique),
          sum(l.prix * l.quantite)
@@ -4597,12 +4599,27 @@ begin
     frais := case when coalesce(brut, 0) = coalesce(tout, 0) then coalesce(c.frais_livraison, 0)
                   else round(coalesce(c.frais_livraison, 0) * coalesce(brut, 0) / nullif(tout, 0)) end;
   end if;
+  -- (4.13.0) Un colis : rien à payer que la course, et elle l'est en entier.
+  if col is not null then part := coalesce(c.total, 0); end if;
   return jsonb_build_object(
     'numero', c.numero,
+    -- (4.13.0) Ce qu'il y a à porter, tel que le client l'a décrit.
+    'colis', case when col is not null
+                  then jsonb_build_object('description', coalesce(col ->> 'description', '')) end,
     -- (3.70.0) Où récupérer la commande, tel que l'équipe l'a saisi
     -- (« Faire livrer ») ; vide pour une commande de l'application.
-    'lieu_retrait', coalesce(c.lieu_retrait, ''),
-    'retrait', jsonb_build_object(
+    -- (4.13.0) Un colis : son lieu est dans « retrait », plus bas, pas ici.
+    'lieu_retrait', case when col is not null then '' else coalesce(c.lieu_retrait, '') end,
+    -- (4.13.0) Un colis se récupère chez qui le client a dit, pas en boutique.
+    'retrait', case when col is not null then jsonb_build_object(
+      'boutique', coalesce(nullif(col -> 'retrait' ->> 'nom', ''), 'Expéditeur'),
+      'adresse', coalesce(col -> 'retrait' ->> 'adresse', ''),
+      'tel', coalesce(col -> 'retrait' ->> 'tel', ''),
+      'indicatif', coalesce(nullif(col -> 'retrait' ->> 'indicatif', ''), '229'),
+      'whatsapp', coalesce(col -> 'retrait' ->> 'tel', ''),
+      'latitude', col -> 'retrait' -> 'latitude', 'longitude', col -> 'retrait' -> 'longitude',
+      'vendeurs', '[]'::jsonb)
+    else jsonb_build_object(
       'boutique', coalesce(b.nom, ''), 'adresse', coalesce(b.adresse, ''),
       'tel', coalesce(nullif(b.tel, ''), b.whatsapp, ''), 'indicatif', coalesce(nullif(b.indicatif, ''), '229'),
       -- (3.70.0) Pour « Écrire à la boutique sur WhatsApp ».
@@ -4610,11 +4627,15 @@ begin
       'latitude', b.latitude, 'longitude', b.longitude,
       -- (3.78.0) Boutique à vendeurs multiples : chaque vendeur chez qui
       -- récupérer, avec SON lieu, son numéro et ses articles.
-      'vendeurs', public.vendeurs_retrait(commande, boutique)),
+      'vendeurs', public.vendeurs_retrait(commande, boutique)) end,
     'livraison', jsonb_build_object(
-      'nom', coalesce(c.client_nom, ''), 'adresse', coalesce(c.client_adresse, ''),
-      'note', coalesce(c.note, ''), 'tel', coalesce(c.client_tel, ''),
-      'indicatif', coalesce(nullif(c.client_indicatif, ''), '229'),
+      -- (4.13.0) Un colis va à son destinataire, qui n'est pas forcément
+      -- celui qui a payé la course.
+      'nom', coalesce(nullif(col -> 'destinataire' ->> 'nom', ''), c.client_nom, ''),
+      'adresse', coalesce(nullif(col -> 'destinataire' ->> 'adresse', ''), c.client_adresse, ''),
+      'note', coalesce(c.note, ''),
+      'tel', coalesce(nullif(col -> 'destinataire' ->> 'tel', ''), c.client_tel, ''),
+      'indicatif', coalesce(nullif(col -> 'destinataire' ->> 'indicatif', ''), nullif(c.client_indicatif, ''), '229'),
       -- (3.64.0) Le point exact où livrer, quand le client l'a donné.
       'latitude', c.livraison -> 'destination' -> 'latitude',
       'longitude', c.livraison -> 'destination' -> 'longitude'),
@@ -4945,6 +4966,12 @@ create or replace function public.point_retrait_course(commande text,
   out lat double precision, out lng double precision)
 language plpgsql stable security definer set search_path = public as $$
 begin
+  -- (4.13.0) Un colis à faire porter : là où le client a dit de le prendre.
+  select (to_jsonb(c) -> 'colis_fiche' -> 'retrait' ->> 'latitude')::double precision,
+         (to_jsonb(c) -> 'colis_fiche' -> 'retrait' ->> 'longitude')::double precision
+    into lat, lng
+    from public.commandes c where c.id = commande and to_jsonb(c) ->> 'genre_commande' = 'colis';
+  if lat is not null and lng is not null then return; end if;
   select b.latitude, b.longitude into lat, lng
     from public.commande_lignes l join public.boutiques b on b.id = l.boutique_id
    where l.commande_id = commande and l.etat <> 'annulee'
@@ -8261,7 +8288,8 @@ declare
   fiche    jsonb;
   porteur  record;
 begin
-  select c.numero, c.client_id into cmd
+  -- (4.13.0) « genre » : un colis à faire porter ne se « prépare » pas.
+  select c.numero, c.client_id, to_jsonb(c) ->> 'genre_commande' as genre into cmd
     from public.commandes c where c.id = new.commande_id;
   numero   := coalesce(cmd.numero, '');
   client   := cmd.client_id;
@@ -8369,7 +8397,7 @@ begin
   if new.etat is not distinct from old.etat then return new; end if;
 
   -- ---- Les crans du colis ----
-  if new.etat = 'preparee' and client is not null then
+  if new.etat = 'preparee' and client is not null and coalesce(cmd.genre, '') <> 'colis' then
     perform public.notifier(array[client], 'commande_preparee',
       'Votre colis est prêt',
       'Commande ' || numero || ' — il part bientôt.',
@@ -27090,3 +27118,324 @@ begin
 end $$;
 revoke all on function public.arreter_live_vendeur() from public, anon;
 grant execute on function public.arreter_live_vendeur() to authenticated;
+
+-- =========================================================
+-- (4.13.0) LIVRAISON DE COLIS : BIZZOO porte un colis d'un lieu à un autre
+--
+--   Un client connecté touche « Livraison », dit OÙ RÉCUPÉRER le colis
+--   (adresse, contact sur place) et OÙ LE LIVRER (adresse, destinataire).
+--   La base compte les frais — le tarif au kilomètre des commandes, mesuré
+--   entre les deux lieux —, le client les paie par Mobile Money, et la
+--   course part aux livreurs comme celle d'une commande.
+--
+--   C'EST UNE COMMANDE, d'un genre à part (« colis ») : elle porte une
+--   seule ligne, « Colis à livrer », à 0 franc, rangée dans une boutique de
+--   service qui ne vend rien et reste fermée. Le paiement, la proposition
+--   aux livreurs, le suivi, « J'ai bien reçu », le gain du livreur : tout
+--   ce qui marche pour une commande marche pour elle, sans double.
+--
+--   Rien ne se prépare en boutique : la ligne est « prête » dès le
+--   paiement, et le livreur qui prend la course peut partir.
+-- =========================================================
+alter table public.commandes add column if not exists genre_commande text not null default 'produits';
+alter table public.commandes drop constraint if exists commandes_genre_commande;
+alter table public.commandes add constraint commandes_genre_commande check (genre_commande in ('produits', 'colis'));
+-- Ce que le client a demandé : { retrait, destinataire, description, vehicule }.
+alter table public.commandes add column if not exists colis_fiche jsonb;
+
+-- LE GENRE NE SE DÉCLARE PAS DE DEHORS : seule « creer_colis » le pose.
+-- (SANS « security definer », exprès : « current_user » doit rester celui
+-- de l'appel — « authenticated » depuis une application.)
+create or replace function public.commande_colis_verrou() returns trigger
+language plpgsql set search_path = public as $$
+begin
+  if current_user in ('anon', 'authenticated') then
+    if tg_op = 'INSERT' then
+      new.genre_commande := 'produits';
+      new.colis_fiche := null;
+    elsif new.genre_commande is distinct from old.genre_commande or new.colis_fiche is distinct from old.colis_fiche then
+      raise exception 'Une livraison de colis se demande depuis l''écran « Livraison ».' using errcode = 'P0001';
+    end if;
+  end if;
+  return new;
+end $$;
+drop trigger if exists commandes_colis_verrou on public.commandes;
+create trigger commandes_colis_verrou
+  before insert or update on public.commandes
+  for each row execute function public.commande_colis_verrou();
+
+-- LA BOUTIQUE DE SERVICE ET SA SEULE LIGNE. Fermée : elle n'apparaît chez
+-- aucun client, et « creer_commande » refuse d'y commander. Sans prix : ce
+-- qui se paie, ce sont les frais de livraison.
+create or replace function public.socle_colis() returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.boutiques (id, nom, description, actif, ordre)
+  values ('bou_colis', 'Livraison de colis',
+          'Service BIZZOO : un livreur récupère un colis et le livre. Cette boutique ne vend rien et reste fermée. Ne la supprimez pas.',
+          false, 9999)
+  on conflict (id) do nothing;
+  insert into public.produits (id, boutique_id, nom, prix, sur_commande)
+  values ('prod_colis', 'bou_colis', 'Colis à livrer', 0, true)
+  on conflict (id) do nothing;
+end $$;
+revoke all on function public.socle_colis() from public, anon, authenticated;
+
+-- Elle reste fermée, et sa ligne reste à 0 franc et commandable, quoi
+-- qu'on touche dans BIZZOO Admin.
+create or replace function public.boutique_colis_fermee() returns trigger
+language plpgsql set search_path = public as $$
+begin
+  if new.id = 'bou_colis' then new.actif := false; end if;
+  return new;
+end $$;
+drop trigger if exists boutiques_colis_fermee on public.boutiques;
+create trigger boutiques_colis_fermee
+  before insert or update on public.boutiques
+  for each row execute function public.boutique_colis_fermee();
+
+create or replace function public.produit_colis_fige() returns trigger
+language plpgsql set search_path = public as $$
+begin
+  if new.id = 'prod_colis' then
+    new.prix := 0;
+    new.masque := false;
+    new.sur_commande := true;
+  end if;
+  return new;
+end $$;
+drop trigger if exists produits_colis_fige on public.produits;
+create trigger produits_colis_fige
+  before insert or update on public.produits
+  for each row execute function public.produit_colis_fige();
+
+select public.socle_colis();
+
+-- LE PRIX D'UNE COURSE, d'un lieu à l'autre : le forfait du véhicule
+-- jusqu'au rayon, puis chaque kilomètre ENTAMÉ — le tarif des commandes,
+-- mesuré entre les deux lieux. Null tant que la livraison au kilomètre
+-- n'est pas en service. C'est ce montant que « creer_colis » fige.
+create or replace function public.devis_colis(
+  de_lat double precision, de_lng double precision,
+  a_lat double precision, a_lng double precision, vehicule text default 'moto')
+returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare
+  r    public.paiement%rowtype;
+  v    text := case when vehicule = 'tricycle' then 'tricycle' else 'moto' end;
+  t    record;
+  km   int;
+  forf int;
+  prix int;
+begin
+  select * into r from public.paiement where id = 1;
+  if not found or r.livraison_latitude is null or r.livraison_longitude is null then
+    return null;
+  end if;
+  if de_lat is null or de_lng is null or de_lat not between -90 and 90 or de_lng not between -180 and 180
+     or (de_lat = 0 and de_lng = 0) then
+    raise exception 'Indiquez où récupérer le colis : cherchez le lieu ou touchez la carte.' using errcode = 'P0001';
+  end if;
+  if a_lat is null or a_lng is null or a_lat not between -90 and 90 or a_lng not between -180 and 180
+     or (a_lat = 0 and a_lng = 0) then
+    raise exception 'Indiquez où livrer le colis : cherchez le lieu ou touchez la carte.' using errcode = 'P0001';
+  end if;
+  if public.grille_route(de_lat) = public.grille_route(a_lat)
+     and public.grille_route(de_lng) = public.grille_route(a_lng) then
+    raise exception 'Le lieu de récupération et le lieu de livraison sont au même endroit.' using errcode = 'P0001';
+  end if;
+  select d.km, d.par_route into t from public.distance_trajet(de_lat, de_lng, a_lat, a_lng) d;
+  km := case when t.km > r.livraison_rayon_km then ceil(t.km - r.livraison_rayon_km)::int else 0 end;
+  forf := case when v = 'tricycle' then r.tricycle_forfait else r.moto_forfait end;
+  prix := case when v = 'tricycle' then r.tricycle_prix_km else r.moto_prix_km end;
+  return jsonb_build_object(
+    'colis', true,
+    'vehicule', v,
+    'distance_km', round(t.km, 1),
+    'calcul', case when t.par_route then 'route' else 'vol_oiseau' end,
+    'rayon_km', r.livraison_rayon_km,
+    'km_factures', km,
+    'forfait', forf,
+    'prix_km', prix,
+    'frais', forf + km * prix,
+    'retrait', jsonb_build_object('latitude', round(de_lat::numeric, 6), 'longitude', round(de_lng::numeric, 6)),
+    'destination', jsonb_build_object('latitude', round(a_lat::numeric, 6), 'longitude', round(a_lng::numeric, 6)));
+end $$;
+revoke all on function public.devis_colis(double precision, double precision, double precision, double precision, text)
+  from public, anon;
+grant execute on function public.devis_colis(double precision, double precision, double precision, double precision, text)
+  to authenticated;
+
+-- LA DEMANDE. Réservée à un compte client connecté : son numéro est ce qui
+-- permet de le rappeler, et ce qui lui rend sa demande sur tout téléphone.
+-- « demandeur » : { nom, tel, indicatif } — qui paie et suit la course.
+-- « retrait » et « destinataire » : { nom, tel, indicatif, adresse,
+-- latitude, longitude }.
+create or replace function public.creer_colis(
+  demandeur jsonb, retrait jsonb, destinataire jsonb,
+  description text default '', vehicule text default 'moto')
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  moi      uuid := auth.uid();
+  nouvelle text := 'cmd_' || replace(gen_random_uuid()::text, '-', '');
+  nombre   constant text := '\A-?\d+(\.\d+)?\Z';
+  m_nom    text := left(btrim(coalesce(demandeur ->> 'nom', '')), 120);
+  m_tel    text := left(regexp_replace(coalesce(demandeur ->> 'tel', ''), '\D', '', 'g'), 20);
+  m_ind    text := left(coalesce(nullif(regexp_replace(coalesce(demandeur ->> 'indicatif', ''), '\D', '', 'g'), ''), '229'), 6);
+  r_nom    text := left(btrim(coalesce(retrait ->> 'nom', '')), 120);
+  r_tel    text := left(regexp_replace(coalesce(retrait ->> 'tel', ''), '\D', '', 'g'), 20);
+  r_ind    text := left(coalesce(nullif(regexp_replace(coalesce(retrait ->> 'indicatif', ''), '\D', '', 'g'), ''), '229'), 6);
+  r_adr    text := left(btrim(coalesce(retrait ->> 'adresse', '')), 300);
+  r_lat    double precision := case when (retrait ->> 'latitude') ~ nombre then (retrait ->> 'latitude')::double precision end;
+  r_lng    double precision := case when (retrait ->> 'longitude') ~ nombre then (retrait ->> 'longitude')::double precision end;
+  d_nom    text := left(btrim(coalesce(destinataire ->> 'nom', '')), 120);
+  d_tel    text := left(regexp_replace(coalesce(destinataire ->> 'tel', ''), '\D', '', 'g'), 20);
+  d_ind    text := left(coalesce(nullif(regexp_replace(coalesce(destinataire ->> 'indicatif', ''), '\D', '', 'g'), ''), '229'), 6);
+  d_adr    text := left(btrim(coalesce(destinataire ->> 'adresse', '')), 300);
+  d_lat    double precision := case when (destinataire ->> 'latitude') ~ nombre then (destinataire ->> 'latitude')::double precision end;
+  d_lng    double precision := case when (destinataire ->> 'longitude') ~ nombre then (destinataire ->> 'longitude')::double precision end;
+  quoi     text := left(btrim(coalesce(description, '')), 300);
+  devis    jsonb;
+  frais    bigint;
+  fiche    jsonb;
+  bou      text;
+begin
+  if moi is null then
+    raise exception 'Connectez-vous à votre compte BIZZOO pour faire livrer un colis.' using errcode = 'P0001';
+  end if;
+  if public.trop_de_demandes('creer_commande') then
+    raise exception 'Trop de demandes en peu de temps. Patientez quelques minutes, puis réessayez.'
+      using errcode = 'P0001';
+  end if;
+  if not public.livraison_active() then
+    raise exception 'La livraison de colis n''est pas encore en service.' using errcode = 'P0001';
+  end if;
+
+  -- Un compte CLIENT : un compte de l'équipe ne demande pas de course pour
+  -- lui-même. Un compte sans fiche la reçoit ici, comme pour une commande.
+  if not exists (select 1 from public.clients k where k.id = moi) then
+    if exists (select 1 from public.profils eq
+                where eq.id = moi and (eq.actif or eq.role <> 'moderateur')) then
+      raise exception 'Ce compte est un compte de l''équipe BIZZOO, pas un compte client. Pour faire livrer un colis, connectez-vous avec un compte client.'
+        using errcode = 'P0001';
+    end if;
+    insert into public.clients (id, nom, tel, indicatif, adresse)
+    values (moi, m_nom, m_tel, m_ind, '')
+    on conflict (id) do nothing;
+  end if;
+  -- Ce que l'écran n'a pas donné se lit sur le compte.
+  select coalesce(nullif(m_nom, ''), left(btrim(coalesce(k.nom, '')), 120)),
+         coalesce(nullif(m_tel, ''), left(regexp_replace(coalesce(k.tel, ''), '\D', '', 'g'), 20)),
+         case when m_tel = '' then coalesce(nullif(k.indicatif, ''), '229') else m_ind end
+    into m_nom, m_tel, m_ind
+    from public.clients k where k.id = moi;
+  if coalesce(m_tel, '') = '' then
+    raise exception 'Un numéro de téléphone est nécessaire pour vous joindre.' using errcode = 'P0001';
+  end if;
+
+  if length(r_adr) < 3 then
+    raise exception 'Indiquez l''adresse où récupérer le colis.' using errcode = 'P0001';
+  end if;
+  if length(r_tel) < 6 then
+    raise exception 'Indiquez le numéro de la personne chez qui récupérer le colis.' using errcode = 'P0001';
+  end if;
+  if length(d_adr) < 3 then
+    raise exception 'Indiquez l''adresse où livrer le colis.' using errcode = 'P0001';
+  end if;
+  if d_nom = '' then
+    raise exception 'Indiquez le nom de la personne qui reçoit le colis.' using errcode = 'P0001';
+  end if;
+  if length(d_tel) < 6 then
+    raise exception 'Indiquez le numéro de la personne qui reçoit le colis.' using errcode = 'P0001';
+  end if;
+  if vehicule is not null and vehicule not in ('moto', 'tricycle') then
+    raise exception 'Le véhicule : moto ou tricycle.' using errcode = 'P0001';
+  end if;
+
+  -- LE PRIX D'ABORD, avant d'écrire quoi que ce soit : une demande refusée
+  -- ne prend pas de numéro « BZ- ».
+  devis := public.devis_colis(r_lat, r_lng, d_lat, d_lng, vehicule);
+  frais := (devis ->> 'frais')::bigint;
+  if frais is null or frais < 100 then
+    raise exception 'Le prix de cette course n''a pas pu être calculé. Réessayez.' using errcode = 'P0001';
+  end if;
+
+  if not exists (select 1 from public.produits p where p.id = 'prod_colis') then
+    perform public.socle_colis();
+  end if;
+
+  fiche := jsonb_build_object(
+    'retrait', jsonb_build_object('nom', coalesce(nullif(r_nom, ''), m_nom), 'tel', r_tel, 'indicatif', r_ind,
+                 'adresse', r_adr, 'latitude', devis -> 'retrait' -> 'latitude',
+                 'longitude', devis -> 'retrait' -> 'longitude'),
+    'destinataire', jsonb_build_object('nom', d_nom, 'tel', d_tel, 'indicatif', d_ind,
+                 'adresse', d_adr, 'latitude', devis -> 'destination' -> 'latitude',
+                 'longitude', devis -> 'destination' -> 'longitude'),
+    'description', quoi,
+    'vehicule', devis ->> 'vehicule');
+
+  perform set_config('bizzoo.interne', 'oui', true);
+  insert into public.commandes
+    (id, client_id, client_nom, client_tel, client_indicatif, client_adresse, note, genre_commande, colis_fiche)
+  values (nouvelle, moi, m_nom, m_tel, m_ind, d_adr, quoi, 'colis', fiche);
+  insert into public.commande_lignes (id, commande_id, produit_id, quantite, accompagnements)
+  values ('lig_' || replace(gen_random_uuid()::text, '-', ''), nouvelle, 'prod_colis', 1, '[]'::jsonb);
+  select l.boutique_id into bou from public.commande_lignes l where l.commande_id = nouvelle limit 1;
+
+  -- Les frais, figés sur la commande : c'est tout ce qui se paie, et tout
+  -- se paie en ligne, avant le départ.
+  perform set_config('bizzoo.interne', 'oui', true);
+  -- « lieu_retrait » : ce que BIZZOO Admin affiche sur la commande, pour
+  -- qui la suit — où la prendre, à qui la porter.
+  update public.commandes
+     set devise = 'FCFA', frais_livraison = frais, livraison = devis,
+         lieu_retrait = left(coalesce(nullif(r_nom, ''), m_nom) || ' — ' || r_adr || ' — Tél. +' || r_ind || ' ' || r_tel ||
+                             E'\nÀ livrer à : ' || d_nom || ' — ' || d_adr || ' — Tél. +' || d_ind || ' ' || d_tel, 500)
+   where id = nouvelle;
+  perform public.commande_total(nouvelle);
+  perform set_config('bizzoo.interne', 'oui', true);
+  update public.commandes c
+     set parts = jsonb_build_object(bou, jsonb_build_object('frais', 0, 'taux', 100, 'du', 0, 'acompte', 0)),
+         acompte = c.total, taux_acompte = 100
+   where c.id = nouvelle;
+  perform set_config('bizzoo.interne', '', true);
+
+  return (
+    select jsonb_build_object(
+      'id', c.id, 'numero', c.numero, 'total', c.total, 'devise', c.devise, 'etat', c.etat,
+      'genre_commande', c.genre_commande, 'colis_fiche', c.colis_fiche,
+      'code_promo', c.code_promo, 'remise', c.remise,
+      'frais_livraison', c.frais_livraison, 'livraison', c.livraison,
+      'taux_acompte', c.taux_acompte, 'acompte', c.acompte,
+      'reste', greatest(0, c.total - c.acompte), 'parts', c.parts,
+      'boutiques', jsonb_build_array(jsonb_build_object(
+        'id', bou, 'nom', 'Livraison de colis', 'whatsapp', '', 'indicatif', '229',
+        'montant', 0, 'a_encaisser', 0,
+        'lignes', (select jsonb_agg(jsonb_build_object('nom', l.nom, 'code', l.code, 'reference', l.reference,
+                            'prix', l.prix, 'produit_id', l.produit_id, 'quantite', l.quantite))
+                     from public.commande_lignes l where l.commande_id = c.id))))
+      from public.commandes c where c.id = nouvelle);
+end $$;
+revoke all on function public.creer_colis(jsonb, jsonb, jsonb, text, text) from public, anon;
+grant execute on function public.creer_colis(jsonb, jsonb, jsonb, text, text) to authenticated;
+
+-- PAYÉ, LE COLIS EST « PRÊT » : personne ne le prépare en boutique. Le
+-- livreur qui prend la course peut partir le chercher aussitôt.
+create or replace function public.colis_pret_au_paiement() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  avant text := coalesce(current_setting('bizzoo.interne', true), '');
+begin
+  if new.etat = 'payee' and old.etat is distinct from new.etat and new.genre_commande = 'colis' then
+    perform set_config('bizzoo.interne', 'oui', true);
+    update public.commande_lignes set etat = 'preparee'
+     where commande_id = new.id and etat in ('nouvelle', 'vue');
+    perform set_config('bizzoo.interne', avant, true);
+  end if;
+  return new;
+end $$;
+drop trigger if exists commandes_colis_pret on public.commandes;
+create trigger commandes_colis_pret
+  after update of etat on public.commandes
+  for each row execute function public.colis_pret_au_paiement();

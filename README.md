@@ -8710,3 +8710,69 @@ compte.
   (`android/coquille-min.txt` reste à 144).
 - **Bancs** : `tools/banc-live-vendeur.mjs`, `tools/eprouver-live.sh`
   (section 7).
+
+## Livraison de colis : le client fait porter un colis d'un lieu à un autre (4.13.0)
+
+BIZZOO ne vend pas seulement : elle porte aussi. Sur l'accueil de
+l'application cliente, « Faire livrer un colis » ouvre l'écran
+« Livraison de colis » (`#/colis`, `client/js/vues/colis.js`). Le client
+y indique :
+
+- **où récupérer le colis** : le lieu (recherche par nom, « Utiliser ma
+  position » ou un appui sur la carte), l'adresse et son repère, et qui
+  remet le colis — lui-même par défaut — avec son numéro ;
+- **où le livrer** : le lieu, l'adresse, le nom et le numéro de la
+  personne qui le reçoit ;
+- ce qu'il y a à porter (facultatif), et le véhicule : moto ou tricycle.
+
+**Le prix** est celui des commandes : le forfait et le prix au kilomètre
+réglés dans BIZZOO Admin → Paiement, comptés entre les deux lieux. Il
+s'affiche avant de payer ; l'écran ne le calcule pas, c'est la base qui
+le rend (`devis_colis`) puis le fige sur la demande (`creer_colis`).
+La distance est estimée (à vol d'oiseau, multipliée par le coefficient
+de route des réglages), pas mesurée par la route : la mesure par la
+route ne part aujourd'hui que d'une boutique.
+
+**Il faut un compte client** — c'est son numéro, vérifié, qui permet de
+rappeler — et **la course se paie par Mobile Money avant le départ**
+(FeexPay, comme une commande). Rien n'est encaissé à la livraison. Sans
+paiement en ligne ou sans livraison au kilomètre réglée, l'écran dit que
+le service n'est pas encore ouvert.
+
+### Comment c'est fait
+
+Une demande de colis est **une commande d'un genre à part**
+(`commandes.genre_commande = 'colis'`, sa fiche dans
+`commandes.colis_fiche`) : elle porte une seule ligne à 0 franc, dans une
+boutique de service fermée (« Livraison de colis », `bou_colis`), et son
+total est le prix de la course. Tout ce qui existe pour une commande
+sert donc tel quel :
+
+- le paiement FeexPay et sa vérification — aucune fonction du serveur
+  n'a changé ;
+- payée, la ligne passe d'elle-même à « prête » (il n'y a pas de boutique
+  pour la préparer) et la course est proposée aux livreurs de BIZZOO, les
+  plus proches du lieu de récupération d'abord ;
+- le livreur voit chez qui récupérer et à qui livrer, avec les deux
+  numéros ; il touche « Colis récupéré », puis remet ;
+- le client suit le livreur, reçoit les mêmes notifications, et confirme
+  « Le colis est bien arrivé » ;
+- le livreur touche sa part des frais, comme sur une commande.
+
+Ni l'application ni un compte ne peuvent fabriquer une commande « colis »
+ou en réécrire la fiche : un déclencheur (`commandes_colis_verrou`) ne
+laisse passer que `creer_colis`. La boutique de service reste fermée et
+son produit à 0 franc, par deux autres déclencheurs.
+
+Dans BIZZOO Admin, la commande d'un colis se lit comme une autre : sous
+le client, « À récupérer » dit où la prendre et à qui la porter.
+
+### À mettre en place
+
+1. La base : `supabase/colis.sql`. Aucune fonction du serveur à
+   redéployer.
+2. Le site et les applications en 4.13.0. Les applications Android en
+   4.10.0 ou plus reçoivent l'écran toutes seules.
+
+Essais : `supabase/tests/…-colis.sql` (la base) et `tools/banc-colis.mjs`
+(l'écran).

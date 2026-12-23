@@ -50,6 +50,8 @@ const App = { evenementInstallation: null };
     { motif: /^\/commande$/, vue: (v) => VuePanier.commander(v), sansOnglets: true },
     { motif: /^\/commande\/([^/]+)$/, vue: (v, m) => VuePanier.recu(v, m[1]), sansOnglets: true },
     { motif: /^\/mes-commandes$/, vue: (v) => VuePanier.mesCommandes(v), onglet: "/compte" },
+    /* (4.13.0) Faire porter un colis d'un lieu à un autre. */
+    { motif: /^\/colis$/, vue: (v) => VueColis.afficher(v), sansOnglets: true },
     /* Un livreur n'a pas de commandes : il a des courses (3.59.0). */
     { motif: /^\/mes-courses$/, vue: (v) => VueCompte.mesCourses(v), onglet: "/compte" },
     /* Le SAV : on y arrive depuis le reçu d'une commande payée, c'est
