@@ -117,7 +117,7 @@ titre("1. Ce que ça donne");
   await o.page.selectOption("#ca-ouvre", "produit");
   ok((await o.page.$$eval("#ca-id option", (l) => l.map((x) => x.textContent))).join() === "Ardoise,Zèbre en peluche", "les produits qu'on peut acheter, dans l'ordre");
   await o.page.selectOption("#ca-id", "p1");
-  await o.page.screenshot({ path: process.env.BANC_IMAGE || "da-campagnes.png" });
+  if (process.env.BANC_IMAGE) await o.page.screenshot({ path: process.env.BANC_IMAGE });
   await o.toucher("#ca-envoyer");
   ok(!o.des("creer_campagne").length && /Confirmer : 1 personne/.test(await o.texte("#ca-envoyer")), "un second toucher est demandé");
   await o.page.fill("#ca-corps", "Jusqu'à lundi");
