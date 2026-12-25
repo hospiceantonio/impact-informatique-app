@@ -115,6 +115,23 @@ const Supabase = (() => {
       if (code === "otp_expired" || /token has expired|invalid otp/i.test(texte)) {
         throw new Error("Code incorrect ou expiré. Demandez-en un nouveau.");
       }
+      /* (4.15.1) Les mêmes distinctions que chez le client (compte.js) :
+         trop courant n'est pas trop court, et notre limite de SMS n'est
+         pas la faute de qui tape. */
+      const raisons = (donnees.weak_password && donnees.weak_password.reasons) || [];
+      if (raisons.includes("pwned") || /known to be weak|easy to guess/i.test(texte)) {
+        throw new Error("Ce mot de passe est trop courant, on le devine facilement. " +
+          "Choisissez-en un autre, par exemple trois mots et un chiffre.");
+      }
+      if (code === "weak_password") {
+        throw new Error("Mot de passe trop court : six caractères au minimum.");
+      }
+      if (code === "over_sms_send_rate_limit" && !/after \d+ second/i.test(texte)) {
+        throw new Error("La limite de SMS par heure est atteinte. Réessayez un peu plus tard.");
+      }
+      if (/hook/i.test(texte) || /^hook_/.test(code)) {
+        throw new Error("Le code par SMS n'a pas pu partir. Vérifiez le crédit SMS de BIZZOO.");
+      }
       if (code === "over_sms_send_rate_limit" || reponse.status === 429) {
         throw new Error("Trop de tentatives. Patientez une minute.");
       }
