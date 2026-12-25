@@ -95,5 +95,11 @@
  "Le véhicule : moto ou tricycle.": "The vehicle: motorbike or tricycle.",
  "Un numéro de téléphone est nécessaire pour vous joindre.": "A phone number is needed to reach you.",
  "Une livraison de colis se demande depuis l'écran « Livraison ».": "A parcel delivery is requested from the “Delivery” screen.",
- "Colis à livrer": "Parcel to deliver"
+ "Colis à livrer": "Parcel to deliver",
+ "Trop de demandes en peu de temps. Réessayez dans quelques minutes.": "Too many requests in a short time. Try again in a few minutes.",
+ "Appareil illisible.": "Unreadable device.",
+ "Abonnement du navigateur illisible.": "Unreadable browser subscription.",
+ "Jeton de notification invalide.": "Invalid notification token.",
+ "Ce produit n'est plus au catalogue.": "This product is no longer in the catalogue.",
+ "Vous attendez déjà 30 produits : retirez-en un d'abord.": "You are already waiting for 30 products: remove one first."
 }

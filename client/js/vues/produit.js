@@ -312,6 +312,7 @@ const VueProduit = (() => {
     const similaires = Catalogue.similaires(p, 4);
     Pixel.produitVu(p, Catalogue.deviseDe(p));
     if (typeof Audience !== "undefined") Audience.produitVu(p.id);
+    if (typeof Visiteur !== "undefined") Visiteur.vu();
 
     /* L'EN-TÊTE DE LA DA : le retour à gauche, le cœur et le panier à
        droite, et pas de titre — le nom du produit est en grand juste
@@ -423,6 +424,9 @@ const VueProduit = (() => {
           UI.icone("chevron", "ic-sm") + "</a>" +
       "</div>";
 
+    /* (4.15.0) Épuisé, ou en route : « Me prévenir », sans compte. */
+    if (etat === "rupture" || etat === "approvisionnement") html += '<div class="carte" id="p-prevenir" hidden></div>';
+
     /* (3.80.0) « 1 Poulet + 2 Riz » : le client choisit, le prix suit. */
     html += htmlAccompagnements(p);
 
@@ -502,6 +506,7 @@ const VueProduit = (() => {
     }
 
     vue.innerHTML = html;
+    if (typeof Visiteur !== "undefined") Visiteur.monterProduit(UI.$("#p-prevenir", vue), p.id);
     brancherAccompagnements(vue, p);
 
     /* Le rayon : le geste et les flèches. La fiche arrivée par un geste

@@ -16,6 +16,7 @@ on:
       - "tools/eprouver-live.sh"
       - "tools/eprouver-rh-push.sh"
       - "tools/eprouver-reveil.sh"
+      - "tools/eprouver-prevenir-visiteurs.sh"
       - ".github/workflows/paiement.yml"
   pull_request:
     paths:
@@ -49,6 +50,11 @@ jobs:
       # réveiller, et le message ne s'affiche pas.
       - name: Éprouver le réveil du suivi des livreurs
         run: bash tools/eprouver-reveil.sh
+
+      # (4.15.0) « Me prévenir » : la base seule dit qui prévenir, et un
+      # envoi raté n'est pas perdu.
+      - name: Éprouver le retour en stock des visiteurs
+        run: bash tools/eprouver-prevenir-visiteurs.sh
 
       # Deux portes ici, et aucune ne se voit à la relecture : la
       # passerelle répond « 200 » en portant l'échec dans le corps, et le

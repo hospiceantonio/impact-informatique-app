@@ -485,6 +485,9 @@ const VueAccueil = (() => {
         "<small>Un livreur BIZZOO le récupère et le livre où vous voulez.</small></span>" +
       UI.icone("chevron", "ic-sm") + "</a>";
 
+    /* (4.15.0) « Soyez prévenu », sans compte — après trois produits vus. */
+    html += '<div id="vj-accueil"></div>';
+
     /* L'OFFRE DU JOUR ET LA PUBLICITÉ, AVANT LES BOUTIQUES. Pas de
        ventes flash ici : une vente flash appartient à la boutique qui la
        fait, et s'annonce sur son écran à elle. Ce que BIZZOO met en
@@ -510,6 +513,7 @@ const VueAccueil = (() => {
     html += htmlNosProduits();
 
     vue.innerHTML = html;
+    if (typeof Visiteur !== "undefined") Visiteur.inviter(UI.$("#vj-accueil", vue));
     demarrerSlider();
     brancherPublicite();
 

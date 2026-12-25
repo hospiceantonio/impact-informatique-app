@@ -40,6 +40,13 @@ const VueCompte = (() => {
       /* (3.73.0) La langue : Français / English (js/langue.js pose le bouton). */
       '<div class="carte" data-langue id="cp-langue"></div>' +
       '<div class="carte cp-bizzoo">' +
+        /* (4.15.0) La cloche ne se montre qu'aux comptes : la porte de tous. */
+        '<a class="ligne-info" href="#/notifications" id="cp-notifications">' +
+          '<span class="rond-bleu">' + UI.icone("cloche") + "</span>" +
+          "<span><strong>Notifications</strong><br><small>Vos commandes, les offres, les produits " +
+            "attendus</small></span>" +
+          UI.icone("chevron", "ic-sm") +
+        "</a>" +
         '<a class="ligne-info" href="#/infos">' +
           '<span class="rond-bleu">' + UI.icone("infos") + "</span>" +
           "<span><strong>À propos de BIZZOO</strong><br><small>Contacts, réseaux, " +

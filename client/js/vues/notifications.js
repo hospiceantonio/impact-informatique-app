@@ -112,6 +112,13 @@ const VueNotifications = (() => {
     }
   }
 
+  /* (4.15.0) Les offres et les produits attendus : sur CET appareil, avec ou
+     sans compte. */
+  const CHOIX = '<div class="carte" id="vj-choix" style="margin-top:18px" hidden></div>';
+  function monterChoix(vue) {
+    if (typeof Visiteur !== "undefined") Visiteur.monterChoix(UI.$("#vj-choix", vue));
+  }
+
   async function afficher(vue) {
     UI.entete({ titre: "Notifications", retour: true,
       sous: "Où en sont vos commandes" });
@@ -119,7 +126,9 @@ const VueNotifications = (() => {
     if (!Compte.connecte()) {
       vue.innerHTML = UI.vide("cloche", "Créez un compte pour être prévenu",
         "Sans compte, nous n'avons personne à prévenir quand votre commande avance.") +
-        '<a class="btn" href="#/connexion" style="margin-top:14px">Se connecter</a>';
+        '<a class="btn" href="#/connexion" style="margin-top:14px">Se connecter</a>' +
+        CHOIX;
+      monterChoix(vue);
       return;
     }
 
@@ -147,7 +156,8 @@ const VueNotifications = (() => {
           "Le son ne part qu'une fois l'application touchée au moins une " +
           "fois — les navigateurs l'exigent, et c'est pour éviter qu'une " +
           "page se mette à sonner toute seule.</p>" +
-      "</div>";
+      "</div>" + CHOIX;
+    monterChoix(vue);
 
     brancher(vue);
   }

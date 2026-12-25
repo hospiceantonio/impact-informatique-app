@@ -118,8 +118,8 @@ const PushWeb = (() => {
     ecrire(CLE_A_OUBLIER, "");
   }
 
-  /** « Activer » : la permission, l'abonnement, et la base le sait. */
-  async function activer(opts) {
+  /** La permission, puis l'abonnement de ce navigateur. */
+  async function abonner() {
     if (!possible()) throw new Error("Ce navigateur ne sait pas recevoir de notifications.");
     const permission = await Notification.requestPermission();
     if (permission !== "granted") {
@@ -133,17 +133,32 @@ const PushWeb = (() => {
       if (!cle) throw new Error("Les notifications ne sont pas encore réglées chez BIZZOO.");
       abo = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: octets(cle) });
     }
-    await declarer(abo, opts);
+    return abo;
   }
 
-  /** « Désactiver » : ce navigateur ne reçoit plus rien. */
-  async function desactiver() {
+  /** « Activer » : l'abonnement, et la base sait pour quel compte. */
+  async function activer(opts) { await declarer(await abonner(), opts); }
+
+  /* (4.15.0) Dans la boutique, le même abonnement sert aussi SANS COMPTE
+     (visiteur.js : « Me prévenir »). */
+  const visiteur = () => (typeof Visiteur !== "undefined" ? Visiteur : null);
+
+  /* Ce navigateur ne sonne plus pour un compte. L'abonnement reste si le
+     visiteur s'en sert. */
+  async function retirer() {
     const abo = await abonnementActuel();
     ecrire(CLE, "");
     if (!abo) return;
     try { await appelPublic("oublier_navigateur", { point: abo.endpoint }); }
     catch (_) { ecrire(CLE_A_OUBLIER, abo.endpoint); }
+    if (visiteur() && visiteur().adresse() === abo.endpoint) return;
     try { await abo.unsubscribe(); } catch (_) { /* vide */ }
+  }
+
+  /** « Désactiver » : ce navigateur ne reçoit plus rien, « Me prévenir » compris. */
+  async function desactiver() {
+    if (visiteur()) { try { await visiteur().oublier(); } catch (_) { /* sans réseau */ } }
+    await retirer();
   }
 
   /** À l'ouverture, connecté : un navigateur abonné sonne pour CE compte. */
@@ -165,7 +180,7 @@ const PushWeb = (() => {
     /* Rien de déclaré ici pour un compte : rien à oublier, et la
        déconnexion n'attend pas. */
     if (!possible() || !lire(CLE)) return;
-    try { await desactiver(); } catch (_) { /* vide */ }
+    try { await retirer(); } catch (_) { /* vide */ }
   }
 
   const echapper = (s) => String(s == null ? "" : s)
@@ -217,5 +232,6 @@ const PushWeb = (() => {
     }
   }
 
-  return { possible, etat, activer, desactiver, rafraichir, oublier, monter };
+  return { possible, etat, activer, desactiver, rafraichir, oublier, monter,
+    abonner, abonnement: abonnementActuel, declareCompte: () => !!lire(CLE), texte: (e) => TEXTES[e] || "" };
 })();

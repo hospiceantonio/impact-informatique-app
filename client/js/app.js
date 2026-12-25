@@ -613,6 +613,10 @@ const App = { evenementInstallation: null };
       suivreLeCompte();
     }
 
+    /* (4.15.0) Cet appareil a dit « prévenez-moi », sans compte : il
+       redonne son adresse, qui change parfois. */
+    if (typeof Visiteur !== "undefined") Visiteur.demarrer();
+
     /* Les favoris, lus une fois à l'ouverture. Sans cela, le premier
        écran afficherait des cœurs vides sur des produits déjà mis de
        côté — et le client en toucherait un pour le RETIRER en croyant

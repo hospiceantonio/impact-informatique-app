@@ -2407,6 +2407,12 @@ html,body{overscroll-behavior-x:none}
 .colis-porte-mots strong{font-size:14.5px}
 .colis-porte-mots small{font-size:12px;line-height:1.35;color:var(--encre-moyenne)}
 .colis-porte > .ic{flex:none;color:var(--encre-moyenne)}
+.vj-invite{margin:14px 0 0}
+.vj-liste{margin:4px 0 12px}
+.vj-ligne{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--trait)}
+.vj-ligne a{flex:1 1 auto;min-width:0;padding:10px 0;color:var(--encre);font-size:14px}
+#p-prevenir .aide,#vj-choix .aide,.vj-invite .aide{margin:0 0 10px}
+#vj-choix .vj-note{margin:8px 0 0}
 .cl-intro{margin:0 0 12px;font-size:13.5px;line-height:1.45;color:var(--encre-moyenne)}
 .cl-prix{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
 .cl-prix span{font-size:13.5px;color:var(--encre-moyenne)}
