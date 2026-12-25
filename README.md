@@ -8859,3 +8859,18 @@ tout.
 Essais : `supabase/tests/…-visiteurs-joignables.sql`,
 `tools/eprouver-prevenir-visiteurs.sh`,
 `tools/banc-visiteurs-joignables.mjs`.
+
+## Une inscription refusée dit pourquoi (4.15.1)
+
+Le 25 décembre 2026, une affluence a épuisé le crédit SMS et la limite de
+SMS par heure de Supabase. Le client lisait « Trop de tentatives »,
+« Mot de passe trop court » (alors qu'il était trop courant) ou une phrase
+en anglais. Chaque refus dit maintenant sa cause, dans les trois
+applications (`appelAuth`).
+
+Quand les inscriptions s'arrêtent, regarder dans l'ordre : le crédit
+CREATISINTER (`INSUFFICIENT_BALANCE` dans les journaux de
+`hook-sms-auth`), puis Authentication → Rate Limits → SMS chez Supabase
+(`over_sms_send_rate_limit` dans ceux de l'authentification).
+
+Essai : `tools/banc-messages-inscription.mjs`.

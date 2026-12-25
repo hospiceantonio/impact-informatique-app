@@ -147,6 +147,20 @@ const Supabase = (() => {
       if (code === "email_not_confirmed") {
         throw new Error("Adresse pas encore confirmée : ouvrez le lien reçu dans votre boîte mail professionnelle.");
       }
+      /* (4.15.1) Trop courant n'est pas trop court ; et notre limite de SMS
+         n'est pas la faute de qui tape. */
+      const texte = d.msg || d.error_description || d.message || "";
+      const raisons = (d.weak_password && d.weak_password.reasons) || [];
+      if (raisons.includes("pwned") || /known to be weak|easy to guess/i.test(texte)) {
+        throw new Error("Ce mot de passe est trop courant, on le devine facilement. " +
+          "Choisissez-en un autre, par exemple trois mots et un chiffre.");
+      }
+      if (code === "over_sms_send_rate_limit" && !/after \d+ second/i.test(texte)) {
+        throw new Error("La limite de SMS par heure est atteinte. Réessayez un peu plus tard.");
+      }
+      if (/hook/i.test(texte) || /^hook_/.test(code)) {
+        throw new Error("Le code par SMS n'a pas pu partir. Réessayez un peu plus tard.");
+      }
       if (code === "weak_password") throw new Error("Mot de passe trop faible : 8 caractères au moins.");
       if (code === "same_password") throw new Error("Choisissez un mot de passe différent de l'actuel.");
       if (code === "otp_expired" || /token has expired|invalid.*otp/i.test(d.msg || "")) throw new Error("Code incorrect ou expiré.");

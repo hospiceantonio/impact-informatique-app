@@ -6982,5 +6982,11 @@
  "Vos commandes, les offres, les produits attendus": "Your orders, offers, awaited products",
  "Vous êtes dans le navigateur d'une autre application : il ne sait pas recevoir de notifications. Ouvrez BIZZOO dans Chrome.": "You are in another app's browser, which cannot receive notifications. Open BIZZOO in Chrome.",
  "Vous êtes dans le navigateur d'une autre application : il ne sait pas recevoir de notifications. Ouvrez BIZZOO dans Safari.": "You are in another app's browser, which cannot receive notifications. Open BIZZOO in Safari.",
- "Vous serez prévenu": "You will be notified"
+ "Vous serez prévenu": "You will be notified",
+ "Ce mot de passe est trop courant, on le devine facilement. Choisissez-en un autre, par exemple trois mots et un chiffre.": "This password is too common and easy to guess. Choose another one, for example three words and a number.",
+ "Beaucoup de personnes demandent un code en ce moment. Ce n'est pas votre faute : réessayez un peu plus tard.": "Many people are requesting a code right now. It is not your fault: please try again a little later.",
+ "Le code par SMS n'a pas pu partir. Le problème vient de chez nous : réessayez un peu plus tard.": "The SMS code could not be sent. The problem is on our side: please try again a little later.",
+ "La limite de SMS par heure est atteinte. Réessayez un peu plus tard.": "The hourly SMS limit has been reached. Please try again a little later.",
+ "Le code par SMS n'a pas pu partir. Vérifiez le crédit SMS de BIZZOO.": "The SMS code could not be sent. Check BIZZOO's SMS credit.",
+ "Le code par SMS n'a pas pu partir. Réessayez un peu plus tard.": "The SMS code could not be sent. Please try again a little later."
 }

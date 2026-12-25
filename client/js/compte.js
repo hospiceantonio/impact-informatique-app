@@ -314,12 +314,34 @@ const Compte = (() => {
       if (code === "same_password") {
         throw new Error("C'est votre mot de passe actuel. Choisissez-en un autre.");
       }
+      /* (4.15.1) ASSEZ LONG, MAIS CONNU DES VOLEURS : « 123456789 », un
+         prénom suivi de 2026. Le dire « trop court » laissait le client
+         sans rien à corriger — 260 refus en un après-midi. */
+      const raisons = (d.weak_password && d.weak_password.reasons) || [];
+      if (raisons.includes("pwned") || /known to be weak|easy to guess/i.test(texte)) {
+        throw new Error("Ce mot de passe est trop courant, on le devine facilement. " +
+          "Choisissez-en un autre, par exemple trois mots et un chiffre.");
+      }
       if (code === "weak_password" || /password/i.test(texte) && /least|court/i.test(texte)) {
         throw new Error("Mot de passe trop court : six caractères au minimum.");
+      }
+      /* (4.15.1) LE MÊME CODE DIT DEUX CHOSES. « … after 42 seconds » : ce
+         numéro vient de demander un code, il patiente. Sinon, c'est NOTRE
+         limite de SMS par heure qui est atteinte : le client n'y est pour
+         rien, et une minute ne suffira pas. */
+      if (code === "over_sms_send_rate_limit" && !/after \d+ second/i.test(texte)) {
+        throw new Error("Beaucoup de personnes demandent un code en ce moment. " +
+          "Ce n'est pas votre faute : réessayez un peu plus tard.");
       }
       if (code === "over_email_send_rate_limit"
           || code === "over_sms_send_rate_limit" || reponse.status === 429) {
         throw new Error("Trop de tentatives. Patientez une minute.");
+      }
+      /* (4.15.1) La livraison du SMS a échoué (crédit épuisé, passerelle en
+         panne) : GoTrue n'en dit que « … returned from hook: 500 ». */
+      if (/hook/i.test(texte) || /^hook_/.test(code)) {
+        throw new Error("Le code par SMS n'a pas pu partir. Le problème vient de chez nous : " +
+          "réessayez un peu plus tard.");
       }
       /* LE SMS N'EST PAS OUVERT chez Supabase : fournisseur « Phone »
          éteint. GoTrue le dit en anglais — « Unsupported phone
