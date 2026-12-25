@@ -46,6 +46,7 @@ globalThis.fetch = async (url, o = {}) => {
     monde.base.push({ nom, corps: JSON.parse(o.body), cle: o.headers.Authorization });
     if (nom === "retours_a_envoyer") return monde.enPanne ? reponse({}, 500) : reponse(monde.retours);
     if (nom === "relances_a_envoyer") return monde.sansRappels ? reponse({}, 404) : reponse(monde.rappels);
+    if (nom === "campagnes_a_envoyer") return monde.sansCampagnes ? reponse({}, 404) : reponse(monde.campagnes);
     return reponse(null, 204);
   }
   if (a === COMPTE.token_uri) return reponse({ access_token: "acces", expires_in: 3599 });
@@ -66,12 +67,16 @@ const R = (id, canal, adresse, plus = {}) => ({ id, canal, adresse, produit_id: 
   p256dh: canal === "web" ? P256DH : "", auth: canal === "web" ? b64(new Uint8Array(16)) : "", langue: "fr", ...plus });
 async function jouer(retours, o = {}) {
   Object.assign(monde, { base: [], fcm: [], web: [], retours, enPanne: !!o.enPanne,
-    rappels: o.rappels || [], sansRappels: !!o.sansRappels });
+    rappels: o.rappels || [], sansRappels: !!o.sansRappels,
+    campagnes: o.campagnes || [], sansCampagnes: !!o.sansCampagnes });
   secrets = { ...REGLES, ...(o.secrets || {}) };
   const r = await porte(new Request("https://x/", { method: o.methode || "POST",
     body: o.methode === "GET" ? undefined : JSON.stringify({ produit: "forge", adresse: "https://pirate.bj" }) }));
   return { statut: r.status, corps: await r.json() };
 }
+/* Le lien, sans le numéro de suivi ; et ce numéro. */
+const page = (l) => l.split("?n=")[0];
+const numero = (l) => l.split("?n=")[1] || "";
 const appel = (nom) => monde.base.filter((x) => x.nom === nom);
 const WEB = "https://fcm.googleapis.com/fcm/send/";
 
@@ -87,7 +92,7 @@ ok(monde.web[0].o.headers["Content-Encoding"] === "aes128gcm" && !Buffer.from(mo
 const m = monde.fcm.find((x) => x.token === "jeton-b").data;
 ok(m.type === "notification" && m.canal === "client" && m.titre === "De retour en stock" &&
    m.corps === "Clavier est de nouveau disponible sur BIZZOO.", "Android : une notification de client, avec le nom du produit");
-ok(m.lien === "#/produit/prod%2F%C3%A91", "le toucher ouvre le produit");
+ok(page(m.lien) === "#/produit/prod%2F%C3%A91", "le toucher ouvre le produit");
 ok(monde.fcm.find((x) => x.token === "jeton-c").data.titre === "Back in stock", "en anglais pour qui l'a choisi");
 r = await jouer([R(1, "web", WEB + "mort"), R(2, "web", WEB + "panne"), R(3, "android", "jeton-mort"), R(4, "web", WEB + "bon")]);
 ok(r.corps.envoyees === 1, "un échec ne bloque pas les autres");
@@ -106,14 +111,34 @@ r = await jouer([R(1, "android", "jeton-retour")], { rappels: [
   G(15, "baisse", { prix: 900, prix_avant: 1000, langue: "en" })] });
 const lu = (j) => monde.fcm.find((x) => x.token === j).data;
 ok(r.corps.envoyees === 6, "retours en stock et rappels partent ensemble");
-ok(lu("jeton-11").corps === "Clavier et 2 autres articles sont toujours disponibles." && lu("jeton-11").lien === "#/panier", "panier oublié : ce qu'il contient, et le toucher l'ouvre");
+ok(lu("jeton-11").corps === "Clavier et 2 autres articles sont toujours disponibles." && page(lu("jeton-11").lien) === "#/panier", "panier oublié : ce qu'il contient, et le toucher l'ouvre");
 ok(lu("jeton-12").corps === "Clavier est toujours disponible. C'est notre dernier rappel.", "le second dit que c'est le dernier");
-ok(lu("jeton-13").corps === "Clavier : 1 250 000 FCFA au lieu de 1 500 000 FCFA." && lu("jeton-13").lien === "#/produit/prod%2F%C3%A91", "baisse : les deux prix");
+ok(lu("jeton-13").corps === "Clavier : 1 250 000 FCFA au lieu de 1 500 000 FCFA." && page(lu("jeton-13").lien) === "#/produit/prod%2F%C3%A91", "baisse : les deux prix");
 ok(lu("jeton-14").corps === "Vous cherchiez « ecran gamer » : Clavier est disponible.", "recherche : ses mots, et le produit");
 ok(lu("jeton-15").titre === "Price drop" && lu("jeton-15").corps === "Clavier: 900 FCFA instead of 1 000 FCFA.", "en anglais aussi");
 r = await jouer([R(7, "web", WEB + "panne")], { rappels: [{ ...R(7, "web", WEB + "panne"), genre: "panier", quoi: "0" }] });
 ok(appel("retours_rates")[0].corps.les_ids.join() === "7" && appel("relances_ratees")[0].corps.les_ids.join() === "7", "deux ratés de même numéro : chacun dans sa liste");
 r = await jouer([R(1, "android", "jeton-retour")], { sansRappels: true });
 ok(r.corps.envoyees === 1, "rappels en panne : les retours en stock partent quand même");
+
+/* ---------- Les campagnes (4.17.0) ---------- */
+const C = (id, ouvre, ouvre_id = "") => ({ id, genre: "campagne", campagne: 5, titre: "Rentrée", corps: "Tout le rayon", ouvre, ouvre_id,
+  canal: "android", adresse: "jeton-" + id, p256dh: "", auth: "", langue: "fr" });
+r = await jouer([R(1, "web", WEB + "mort"), R(2, "android", "jeton-retour")], { campagnes: [
+  C(21, "accueil"), C(22, "promos"), C(23, "categorie", "c/1"), C(24, "produit", "p1"), C(25, "javascript:", "x")] });
+ok(r.corps.envoyees === 6, "les campagnes partent avec le reste");
+ok(lu("jeton-21").titre === "Rentrée" && lu("jeton-21").corps === "Tout le rayon" && lu("jeton-21").genre === "campagne", "son titre et son message, tels quels");
+ok([21, 22, 23, 24, 25].map((n) => page(lu("jeton-" + n).lien)).join() === "#/,#/promos,#/categorie/c%2F1,#/produit/p1,#/",
+  "elle ouvre la page choisie, et jamais autre chose qu'une page de BIZZOO");
+const notes = appel("noter_envois").flatMap((x) => x.corps.les);
+ok(notes.length === 6 && new Set(notes.map((x) => x.jeton)).size === 6, "ce qui est parti est noté, et pas l'appareil disparu");
+ok(notes.find((x) => x.jeton === numero(lu("jeton-23").lien)).campagne === 5 &&
+   notes.find((x) => x.jeton === numero(lu("jeton-retour").lien)).genre === "retour", "chaque lien porte son numéro");
+ok(/^[0-9a-f-]{36}$/.test(numero(lu("jeton-21").lien)) && !JSON.stringify(notes).includes("jeton-2"), "… tiré au hasard, sans l'appareil");
+ok(monde.fcm.every((x) => /^#\/[A-Za-z0-9_/\-.:?=&%]{0,200}$/.test(x.data.lien)), "l'application Android accepte ces liens");
+r = await jouer([], { campagnes: [{ ...C(31, "accueil"), canal: "web", adresse: WEB + "panne" }] });
+ok(appel("relances_ratees")[0].corps.les_ids.join() === "31" && !appel("noter_envois").length, "ratée : elle repartira, et n'est pas comptée");
+r = await jouer([R(1, "android", "jeton-retour")], { sansCampagnes: true });
+ok(r.corps.envoyees === 1, "base d'avant : le reste part quand même");
 dire(echecs ? "\n" + echecs + " échec(s)" : "\nTout passe.");
 process.exit(echecs ? 1 : 0);

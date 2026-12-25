@@ -22,6 +22,12 @@
    prix, recherche sans résultat. Un accord À PART (« gouts ») : sans lui,
    rien ne sort d'ici. Le téléphone dit quel produit, jamais quel prix.
 
+   (4.17.0) CE QUE DONNE UNE NOTIFICATION : son lien porte un numéro tiré au
+   hasard, rendu à la base quand on l'ouvre, puis si on achète dans les
+   trois jours. La base ne sait pas de quel appareil il vient. Et les
+   recherches qui ne trouvent rien se comptent, pour tout le monde : des
+   mots, sans personne derrière.
+
    Le suivi des COMMANDES n'est pas ici : push.js et pushweb.js, avec le
    compte.
    ========================================================= */
@@ -190,16 +196,54 @@ const Visiteur = (() => {
   });
 
   /** Une recherche finie de taper, qui n'a rien donné dans TOUT BIZZOO. */
-  let derniereRecherche = "";
+  const dejaCherches = new Set();
   function recherche(terme) {
-    const t = String(terme || "").trim();
-    if (t.length < 3 || t === derniereRecherche || Catalogue.rechercher(t).length) return;
-    derniereRecherche = t;
-    noter("recherche", [t.slice(0, 60)]);
+    const t = String(terme || "").trim().slice(0, 60);
+    /* Catalogue pas encore lu : tout semblerait introuvable. */
+    if (t.length < 3 || dejaCherches.has(t.toLowerCase()) || !Catalogue.produits().length || Catalogue.rechercher(t).length) return;
+    dejaCherches.add(t.toLowerCase());
+    appel("noter_recherche_vide", { les_mots: t }).catch(() => { /* base d'avant, sans réseau */ });
+    noter("recherche", [t]);
   }
+
+  /* ---------- (4.17.0) La notification qui l'a fait venir ---------- */
+  const CLE_OUVERTE = "bizzoo-visiteur-push-ouverte";   // { n, le, dit }
+  const TROIS_JOURS = 3 * 24 * 3600 * 1000;
+  function ouverte() {
+    try {
+      const o = JSON.parse(lire(CLE_OUVERTE) || "null");
+      return o && Date.now() - o.le < TROIS_JOURS ? o : null;
+    } catch (_) { return null; }
+  }
+  /** Le numéro du lien : retenu, puis retiré de l'adresse. */
+  function lireNumero() {
+    const m = /^(#[^?]*)\?n=([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/.exec(location.hash);
+    if (!m) return;
+    try { history.replaceState(history.state, "", location.pathname + location.search + m[1]); } catch (_) { /* l'adresse reste */ }
+    ecrire(CLE_OUVERTE, JSON.stringify({ n: m[2], le: Date.now(), dit: false }));
+    direOuverte();
+  }
+  async function direOuverte() {
+    const o = ouverte();
+    if (!o || o.dit) return;
+    try {
+      await appel("noter_ouverture", { le_jeton: o.n });
+      const la = ouverte();
+      if (la && la.n === o.n) ecrire(CLE_OUVERTE, JSON.stringify({ ...o, dit: true }));
+    } catch (_) { /* sans réseau : à la prochaine ouverture */ }
+  }
+  window.addEventListener("hashchange", lireNumero);
+  lireNumero();
 
   /** Acheté : on n'en parle plus. */
   function achat(commande) {
+    const o = ouverte();
+    if (o && commande && commande.id) {
+      direOuverte()
+        .then(() => appel("noter_vente_push", { le_jeton: o.n, la_commande: commande.id }))
+        .then((oui) => { if (oui) ecrire(CLE_OUVERTE, ""); })
+        .catch(() => { /* un chiffre de moins, rien de plus */ });
+    }
     const liste = [];
     for (const b of (commande && commande.boutiques) || []) for (const l of b.lignes || []) if (l.produit_id) liste.push(l.produit_id);
     if (liste.length) noter("achat", [...new Set(liste)].slice(0, 60));
@@ -241,6 +285,7 @@ const Visiteur = (() => {
 
   /** À l'ouverture : l'adresse change parfois ; et ce qui est arrivé n'est plus attendu. */
   async function demarrer() {
+    direOuverte();
     const m = moi();
     if (!m) return;
     try {

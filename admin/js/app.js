@@ -123,6 +123,7 @@
     /* (4.6.0) Les visiteurs de la boutique : des totaux, au superadministrateur. */
     { motif: /^\/visiteurs$/, vue: (v) => VueVisiteurs.afficher(v), super: true },
     /* (4.9.0) Les alertes de sécurité : au superadministrateur. */
+    { motif: /^\/campagnes$/, vue: (v) => VueCampagnes.afficher(v), super: true },
     { motif: /^\/securite$/, vue: (v) => VueSecurite.afficher(v), super: true },
     { motif: /^\/historique$/, vue: (v) => VueHistorique.afficher(v), admin: true,
       horsEnseigne: true },

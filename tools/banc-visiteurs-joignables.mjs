@@ -15,7 +15,9 @@
      8. (4.16.0) les rappels selon ce qu'on regarde : rien sans l'accord ;
         avec : produits vus, panier, recherche vaine, achat ; retirable ;
      9. (4.16.0) sur le reçu d'une commande payée : le suivi et les offres
-        d'un toucher, la commande seule, ou plus tard.
+        d'un toucher, la commande seule, ou plus tard ;
+    10. (4.17.0) la notification touchée : l'écran s'ouvre, l'ouverture et
+        l'achat se disent sans dire qui ; les recherches vaines se comptent.
 
      PLAYWRIGHT=… CHROMIUM=… BANC_URL=… node tools/banc-visiteurs-joignables.mjs
    ========================================================= */
@@ -311,5 +313,34 @@ ok(await x.page.evaluate(() => window.__reglages === true) && /Suivez votre livr
 await fin(x);
 
 console.log(echecs ? "\n" + echecs + " échec(s)" : "\nTout passe.");
+titre("10. La notification touchée, et ce qu'on ne trouve pas");
+const N = "0a1b2c3d-0000-4000-8000-00000000c0de";
+x = await ouvrir("#/produit/dispo?n=" + N, { session: true });
+ok(/Souris/.test(await texte(x, "#vue")) && await x.page.evaluate(() => location.hash) === "#/produit/dispo", "le produit s'ouvre, et le numéro quitte l'adresse");
+ok(des(x, "noter_ouverture").length === 1 && des(x, "noter_ouverture")[0].corps.le_jeton === N && !des(x, "noter_ouverture")[0].session,
+  "l'ouverture se dit une fois, sans le compte");
+await aller(x, "#/");
+await aller(x, "#/promos?n=" + N.replace("0a", "ff"));
+ok(await x.page.evaluate(() => location.hash) === "#/promos" && des(x, "noter_ouverture").length === 2, "application déjà ouverte : pareil");
+await x.page.evaluate(() => { Panier.memoriser({ id: "c1", etat: "a_payer", boutiques: [] }); Panier.majEtat("c1", "payee"); });
+await x.page.waitForTimeout(400);
+a = des(x, "noter_vente_push");
+ok(a.length === 1 && a[0].corps.le_jeton === N.replace("0a", "ff") && a[0].corps.la_commande === "c1" && !a[0].session, "l'achat revient à la dernière notification ouverte");
+await fin(x);
+x = await ouvrir("#/", { local: { "bizzoo-visiteur-push-ouverte": JSON.stringify({ n: N, le: Date.now() - 4 * 24 * 3600 * 1000, dit: true }) } });
+await x.page.evaluate(() => { Panier.memoriser({ id: "c1", etat: "a_payer", boutiques: [] }); Panier.majEtat("c1", "payee"); });
+await x.page.waitForTimeout(400);
+ok(!des(x, "noter_vente_push").length, "quatre jours après : ce n'est plus elle");
+await aller(x, "#/?n=pas-un-numero");
+ok(!des(x, "noter_ouverture").length && !!await texte(x, "#vue"), "un lien mal formé n'est pas un numéro, et l'accueil s'ouvre");
+await aller(x, "#/recherche");
+await x.page.fill("#recherche-champ", "clavier"); await x.page.waitForTimeout(1900);
+await x.page.fill("#recherche-champ", "ventilateur"); await x.page.waitForTimeout(1900);
+await x.page.fill("#recherche-champ", ""); await x.page.fill("#recherche-champ", "Ventilateur"); await x.page.waitForTimeout(1900);
+a = des(x, "noter_recherche_vide");
+ok(a.length === 1 && a[0].corps.les_mots === "ventilateur" && Object.keys(a[0].corps).length === 1 && !des(x, "noter_visiteur").length,
+  "sans accord : les mots introuvables se comptent une fois, et rien d'autre");
+await fin(x);
+
 await nav.close();
 process.exit(echecs ? 1 : 0);
