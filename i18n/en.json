@@ -7002,5 +7002,10 @@
  "« Tout accepter » ajoute les offres, les baisses de prix et le rappel de votre panier : une par jour au plus, trois par semaine, jamais la nuit.": "“Accept all” adds offers, price drops and a reminder of your cart: one a day at most, three a week, never at night.",
  "Tout accepter": "Accept all",
  "Seulement ma commande": "Only my order",
- "C'est noté : vous serez prévenu à chaque étape.": "Done: you will be notified at each step."
+ "C'est noté : vous serez prévenu à chaque étape.": "Done: you will be notified at each step.",
+ "Proposé d'après le lieu des vendeurs et des boutiques : corrigez ou complétez. Le livreur le verra dans son alerte et sur la fiche de la course.": "Suggested from the sellers' and shops' locations: correct or complete it. The rider will see it in the alert and on the delivery sheet.",
+ "Le lieu des vendeurs n'a pas pu être lu : vérifiez l'adresse avant de valider.": "The sellers' locations could not be read: check the address before confirming.",
+ "Adresse écrite manquante :": "Written address missing:",
+ "Ajoutez un repère pour le livreur.": "Add a landmark for the rider.",
+ ". Ajoutez un repère pour le livreur.": ". Add a landmark for the rider."
 }

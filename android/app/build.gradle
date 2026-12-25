@@ -29,8 +29,8 @@ android {
     defaultConfig {
         minSdk 24
         targetSdk 36
-        versionCode 150
-        versionName "4.16.0"
+        versionCode 151
+        versionName "4.16.1"
     }
 
     // Deux applications à partir du même code : client (bleue) et admin (rouge).

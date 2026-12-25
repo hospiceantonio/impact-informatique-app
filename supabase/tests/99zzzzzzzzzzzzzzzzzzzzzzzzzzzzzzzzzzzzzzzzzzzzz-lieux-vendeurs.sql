@@ -182,6 +182,19 @@ select essai.egal(jsonb_array_length(coalesce(public.fiche_course(
     'bou_informatique') -> 'retrait' -> 'vendeurs', '[]'::jsonb)), 0,
   'une boutique à vendeur unique : aucun vendeur sur le bon');
 
+select essai.titre('5 ter. (4.16.1) L''alerte et le livreur le plus proche : chez le vendeur');
+select public.texte_demande(public.fiche_demande(:'c1')) as alerte \gset
+select essai.verifie(:'alerte' like '%Récupérer : Pagnes Afi (%) — Dantokpa, allée 4, porte bleue — Tél. vendeur : +229 0197700011%'
+                     and :'alerte' like '%Récupérer : Sacs Bio (%) — Missèbo, face à la pharmacie%',
+  'l''alerte envoie chez chaque vendeur, à son adresse, avec son numéro');
+select essai.verifie(:'alerte' not like '%Tél. boutique%', '… et plus jamais à la boutique');
+select essai.verifie(:'r'::jsonb -> 'aussi_boutique' = 'false'::jsonb, 'rien à prendre à la boutique elle-même');
+select essai.egal((select lat || ',' || lng from public.point_retrait_course(:'c1')), '6.37,2.43',
+  'le livreur le plus proche se cherche autour du vendeur, pas de la boutique');
+select essai.verifie(public.texte_demande(public.fiche_demande(
+    (select l.commande_id from public.commande_lignes l where l.boutique_id = 'bou_informatique' and l.etat <> 'annulee' limit 1)))
+  not like '%Tél. vendeur%', 'une boutique ordinaire : rien ne change');
+
 select essai.titre('5 bis. (3.79.1) Le suivi Personnel nomme chaque vendeur, avec son numéro');
 select x as su from public.rh_suivi_donnees(null, null, :'c1') x \gset
 select essai.verifie(exists (select 1 from jsonb_array_elements(:'su'::jsonb -> 'lignes') l

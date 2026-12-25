@@ -8889,3 +8889,13 @@ Essai : `tools/banc-messages-inscription.mjs`.
 - **Sur le reçu d'une commande payée** (`Visiteur.inviterRecu`) : « Tout accepter », « Seulement ma commande » ou « Plus tard ». Sans compte, seules les offres sont proposées : la base n'a personne à prévenir d'une étape.
 
 À appliquer : le SQL, puis `prevenir-visiteurs` et `hook-sms-auth` (tous deux `--no-verify-jwt`).
+
+## Boutique multivendeur : le livreur va chez le vendeur (4.16.1)
+
+`supabase/retrait-vendeur.sql`, `admin/js/vues/faire-livrer.js`.
+
+- **« Faire livrer »** proposait l'adresse de la boutique : il propose celle du vendeur de chaque produit (`points_retrait` + `lieux_vendeurs`). Une adresse écrite manquante, ou des lieux illisibles, se disent à l'écran.
+- **L'alerte du livreur** nomme le vendeur, son adresse et son numéro ; la boutique seulement si des articles y restent à prendre (`aussi_boutique`).
+- **Le livreur le plus proche** se cherche autour du vendeur (`point_retrait_course`).
+
+À appliquer : le SQL. Aucune fonction Edge.

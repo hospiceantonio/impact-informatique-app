@@ -73,7 +73,7 @@ const WHATSAPP = { id: "cmd_wa", numero: "BZ-000201", etat: "payee", origine: "w
   commande_lignes: [{ id: "l1", boutique_id: "bou_a", produit_id: "prod_casque", nom: "Casque", code: "0001",
     reference: "", prix: 12000, quantite: 1, etat: "nouvelle", confirme_le: null }] };
 
-async function ouvrir({ moi, hash }) {
+async function ouvrir({ moi, hash, lieux }) {
   const ctx = await nav.newContext({ viewport: { width: 390, height: 2400 }, serviceWorkers: "block" });
   const page = await ctx.newPage();
   const erreurs = [];
@@ -105,6 +105,11 @@ async function ouvrir({ moi, hash }) {
       }
       if (fn === "faire_livrer") return d({ id: "cmd_wa", numero: "BZ-000201", total: 21400, client_relie: false,
         lieu_retrait: ((corps.client || {}).retrait || "").trim() });
+      if (fn === "points_retrait") return lieux === "panne" ? d({ message: "panne" }, 500)
+        : d(lieux ? [{ id: "v1", nom: "Mosaïk", produits: ["prod_chargeur"] }] : []);
+      if (fn === "lieux_vendeurs") return lieux === "panne" ? d({ message: "panne" }, 500)
+        : d(lieux ? [{ vendeur_id: "v1", nom: "MOSAIK DELICES", tel: "0146000000", latitude: 6.37, longitude: 2.4,
+          adresse: lieux === "sans-adresse" ? "" : "Aïbatin 2" }] : []);
       return d(null);
     }
     if (req.method() !== "GET") {
@@ -320,6 +325,22 @@ ok(/À récupérer : Alpha, Ganhi — demander Rémi/.test(await texte(page, ".c
   "la commande dit où le livreur la récupère");
 ok(!erreurs.length, "aucune erreur JavaScript" + (erreurs.length ? " : " + erreurs[0] : ""));
 await ctx.close();
+
+titre("(4.16.1) Boutique multivendeur : l'adresse du vendeur, pas de la boutique");
+for (const [lieux, attendu, dit] of [
+  ["oui", "Alpha — Ganhi, rue du port — Tél. +229 0196000011\nMOSAIK DELICES — Aïbatin 2 — Tél. +229 0146000000", ""],
+  ["sans-adresse", "Alpha — Ganhi, rue du port — Tél. +229 0196000011\nMOSAIK DELICES — Tél. +229 0146000000", "Adresse écrite manquante : MOSAIK DELICES"],
+  ["panne", "Alpha — Ganhi, rue du port — Tél. +229 0196000011\nBêta", "n'a pas pu être lu"],
+]) {
+  const o = await ouvrir({ moi: ADMBZ, hash: "#/faire-livrer", lieux });
+  for (const id of ["prod_casque", "prod_chargeur"]) await o.page.click('.fl-produit[data-id="' + id + '"] [data-plus], .fl-produit[data-id="' + id + '"] button:last-of-type');
+  await o.page.click("#fl-suivant"); await o.page.waitForSelector("#fl-retrait", { timeout: 4000 });
+  const lu = await o.page.inputValue("#fl-retrait");
+  ok(lu === attendu, lieux + " : " + JSON.stringify(lu));
+  const m = await o.page.evaluate(() => (document.querySelector("#fl-retrait-manque") || {}).innerText || "");
+  ok(dit ? m.includes(dit) : m === "", dit ? "et l'écran le dit : « " + m + " »" : "rien à signaler");
+  ok(!o.erreurs.length, "aucune erreur JavaScript"); await o.ctx.close();
+}
 
 await nav.close();
 console.log(echecs

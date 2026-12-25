@@ -273,7 +273,11 @@ begin
       'latitude', b.latitude, 'longitude', b.longitude,
       -- (3.78.0) Boutique à vendeurs multiples : chaque vendeur chez qui
       -- récupérer, avec SON lieu, son numéro et ses articles.
-      'vendeurs', public.vendeurs_retrait(commande, boutique)) end,
+      'vendeurs', public.vendeurs_retrait(commande, boutique),
+      -- (4.16.1) Des articles sans vendeur : il faut AUSSI passer à la boutique.
+      'aussi_boutique', exists (select 1 from public.commande_lignes l
+        where l.commande_id = commande and l.boutique_id = boutique and l.etat <> 'annulee'
+          and to_jsonb(l) ->> 'vendeur_id' is null)) end,
     'livraison', jsonb_build_object(
       -- (4.13.0) Un colis va à son destinataire, qui n'est pas forcément
       -- celui qui a payé la course.
@@ -673,11 +677,21 @@ begin
     texte := 'Livraison groupée : ' || jsonb_array_length(f -> 'retraits') || ' boutiques.' || E'\n';
   end if;
   for r in select * from jsonb_array_elements(f -> 'retraits') loop
-    texte := texte || 'Récupérer : ' || (r ->> 'boutique') ||
-      coalesce(nullif(' — ' || (r ->> 'adresse'), ' — '), '') ||
-      -- (3.70.0) Le numéro de la boutique, pour l'appeler s'il se perd.
-      coalesce(' — Tél. boutique : +' || coalesce(nullif(r ->> 'indicatif', ''), '229') || ' ' ||
-               nullif(r ->> 'tel', ''), '') || E'\n';
+    -- (4.16.1) Boutique multivendeur : chez le VENDEUR, pas à la boutique.
+    texte := texte || coalesce((
+      select string_agg('Récupérer : ' || (v ->> 'nom') || ' (' || (r ->> 'boutique') || ')' ||
+               coalesce(nullif(' — ' || (v ->> 'adresse'), ' — '), '') ||
+               coalesce(' — Tél. vendeur : +' || coalesce(nullif(v ->> 'indicatif', ''), '229') || ' ' ||
+                        nullif(v ->> 'tel', ''), '') || E'\n', '' order by o)
+        from jsonb_array_elements(case when jsonb_typeof(r -> 'vendeurs') = 'array' then r -> 'vendeurs'
+                                       else '[]'::jsonb end) with ordinality x(v, o)), '');
+    if coalesce(r -> 'vendeurs', '[]'::jsonb) = '[]'::jsonb or coalesce((r ->> 'aussi_boutique')::boolean, false) then
+      texte := texte || 'Récupérer : ' || (r ->> 'boutique') ||
+        coalesce(nullif(' — ' || (r ->> 'adresse'), ' — '), '') ||
+        -- (3.70.0) Le numéro de la boutique, pour l'appeler s'il se perd.
+        coalesce(' — Tél. boutique : +' || coalesce(nullif(r ->> 'indicatif', ''), '229') || ' ' ||
+                 nullif(r ->> 'tel', ''), '') || E'\n';
+    end if;
   end loop;
   -- (3.70.0) Ce que l'équipe a précisé en saisissant la commande.
   if coalesce(f ->> 'lieu_retrait', '') <> '' then
