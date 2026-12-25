@@ -2215,6 +2215,8 @@ const VuePanier = (() => {
 
     vue.innerHTML =
       heros +
+      /* (4.16.0) Les notifications, proposées quand elles servent le plus. */
+      (payee ? '<div id="re-notif"></div>' : "") +
       '<div class="carte re-entete">' +
         '<div class="re-numero">' + Utils.echapper(commande.numero) + "</div>" +
         '<span class="badge ' + etat.classe + '">' +
@@ -2324,6 +2326,7 @@ const VuePanier = (() => {
             '<a class="btn btn-clair" href="#/">' + (colis ? "Retour à l'accueil" : "Continuer mes achats") + "</a>" +
           "</div>" +
         "</div>");
+    if (payee && typeof Visiteur !== "undefined") Visiteur.inviterRecu(UI.$("#re-notif", vue), commande);
     if (payee) remplirLivreurs(vue, commande);
     if (payee && reste > 0) remplirEncaissements(vue, commande);
   }

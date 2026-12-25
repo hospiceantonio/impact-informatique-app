@@ -11,7 +11,11 @@
         iPhone, application iPhone, refus : dit, ou tu ;
      6. Android : le jeton du téléphone ; notifications coupées ;
      7. connecté : rien ne relie l'appareil au compte ; se déconnecter
-        garde « Me prévenir », « Désactiver » arrête tout.
+        garde « Me prévenir », « Désactiver » arrête tout ;
+     8. (4.16.0) les rappels selon ce qu'on regarde : rien sans l'accord ;
+        avec : produits vus, panier, recherche vaine, achat ; retirable ;
+     9. (4.16.0) sur le reçu d'une commande payée : le suivi et les offres
+        d'un toucher, la commande seule, ou plus tard.
 
      PLAYWRIGHT=… CHROMIUM=… BANC_URL=… node tools/banc-visiteurs-joignables.mjs
    ========================================================= */
@@ -87,6 +91,11 @@ async function ouvrir(chemin, o = {}) {
         return d(x.visiteur);
       }
       if (nom === "regler_visiteur") { x.visiteur.bons_plans = corps.veut_bons_plans; return d(x.visiteur); }
+      if (nom === "regler_gouts") {
+        if (o.sansGouts) return d({ code: "PGRST202", message: "not found" }, 404);
+        x.visiteur.gouts = corps.veut_rappels; return d(x.visiteur);
+      }
+      if (nom === "noter_visiteur") return d(x.visiteur && x.visiteur.gouts ? true : null);
       if (nom === "oublier_visiteur") { x.visiteur = null; return d(true); }
       return d(null);
     }
@@ -214,6 +223,91 @@ await fin(x);
 x = await ouvrir("#/produit/epuise", { session: true });
 await toucher(x, "#vj-prevenir"); await aller(x, "#/compte"); await toucher(x, "#pw-activer"); await toucher(x, "#pw-desactiver");
 ok(des(x, "oublier_visiteur").length === 1 && await x.page.evaluate(() => window.__desabonne === true), "« Désactiver » : ce navigateur ne reçoit plus rien du tout");
+await fin(x);
+
+titre("8. Les rappels selon ce qu'on regarde");
+x = await ouvrir("#/produit/epuise");
+await toucher(x, "#vj-prevenir");
+await aller(x, "#/produit/dispo");
+await x.page.evaluate(() => Panier.ajouter("dispo", 1)); await x.page.waitForTimeout(2500);
+ok(!des(x, "noter_visiteur").length, "« Me prévenir » ne donne pas cet accord : rien n'est noté");
+await aller(x, "#/notifications");
+ok(!await x.page.isChecked("#vj-rappels") && /90 jours au plus, sans votre nom/.test(await texte(x, "#vj-choix")), "le choix est là, éteint, et dit ce qui est retenu");
+await toucher(x, "#vj-rappels");
+ok(await x.page.isChecked("#vj-rappels") && !await x.page.isChecked("#vj-offres"), "il s'allume seul, sans les offres");
+const note = (g) => des(x, "noter_visiteur").filter((r) => r.corps.le_genre === g);
+ok(note("panier").at(-1)?.corps.les_quoi.join() === "dispo", "le panier du moment est noté");
+if (process.env.PHOTOS) await x.page.screenshot({ path: process.env.PHOTOS + "/rappels.png" });
+await aller(x, "#/produit/p3"); await aller(x, "#/"); await aller(x, "#/produit/p3");
+ok(note("vu").filter((r) => r.corps.les_quoi[0] === "p3").length === 1, "un produit regardé deux fois se note une fois");
+ok(des(x, "noter_visiteur").every((r) => !r.session && !/prix|5000/.test(JSON.stringify(r.corps))), "sans session, et sans prix");
+await aller(x, "#/recherche");
+await x.page.fill("#recherche-champ", "clavier"); await x.page.waitForTimeout(1900);
+ok(!note("recherche").length, "une recherche qui trouve ne se note pas");
+await x.page.fill("#recherche-champ", "ventilateur"); await x.page.waitForTimeout(1900);
+ok(note("recherche").length === 1 && note("recherche")[0].corps.les_quoi[0] === "ventilateur", "une recherche vaine, si");
+await x.page.evaluate(() => Panier.vider()); await x.page.waitForTimeout(2500);
+ok(note("panier").at(-1).corps.les_quoi.length === 0, "panier vidé : la base le sait");
+await x.page.evaluate(() => { Panier.memoriser({ id: "c1", etat: "a_payer", boutiques: [{ lignes: [{ produit_id: "dispo", quantite: 1 }] }] }); Panier.majEtat("c1", "payee"); });
+await x.page.waitForTimeout(300);
+ok(note("achat").at(-1)?.corps.les_quoi.join() === "dispo", "acheté : on n'en parlera plus");
+await aller(x, "#/notifications"); await toucher(x, "#vj-rappels");
+const avant = des(x, "noter_visiteur").length;
+await aller(x, "#/produit/dispo");
+ok(des(x, "regler_gouts").at(-1).corps.veut_rappels === false && des(x, "noter_visiteur").length === avant, "retiré : plus rien n'est noté");
+await fin(x);
+x = await ouvrir("#/notifications");
+await toucher(x, "#vj-activer");
+ok(await x.page.isChecked("#vj-offres") && await x.page.isChecked("#vj-rappels"), "« Activer » allume les deux, comme l'écran l'annonce");
+await fin(x);
+x = await ouvrir("#/notifications", { sansGouts: true });
+await toucher(x, "#vj-activer");
+ok(await x.page.isChecked("#vj-offres") && !await x.page.isChecked("#vj-rappels"), "base d'avant : les offres marchent, les rappels restent éteints");
+await fin(x);
+
+titre("9. Sur le reçu d'une commande payée");
+const CMD = (o = {}) => ({ id: "c9", numero: "BZ-9", etat: "payee", total: 5000, devise: "FCFA", client: { nom: "Awa", tel: "0196000000" }, le: Date.now(),
+  boutiques: [{ id: "b1", nom: "IMPACT", montant: 5000, etat: "a_preparer", lignes: [{ produit_id: "dispo", nom: "Souris", prix: 5000, quantite: 1 }], ...o }] });
+const recu = async (o = {}, c = CMD()) => { const x = await ouvrir("#/", o);
+  await x.page.evaluate((c) => Panier.memoriser(c), c); await aller(x, "#/commande/c9"); await x.page.waitForTimeout(500); return x; };
+x = await recu({ session: true });
+ok(/Suivez votre livraison/.test(await texte(x, "#re-notif")) && await demandee(x) === 0, "connecté : proposé sous la commande confirmée, rien n'est demandé tout seul");
+ok(/90 jours au plus/.test(await texte(x, "#re-notif")), "et dit ce qui est retenu");
+if (process.env.PHOTOS) await x.page.screenshot({ path: process.env.PHOTOS + "/recu.png" });
+await toucher(x, "#vj-tout"); await x.page.waitForTimeout(500);
+ok(des(x, "enregistrer_navigateur").length === 1 && x.visiteur?.bons_plans === true && x.visiteur?.gouts === true, "« Tout accepter » : le suivi, les offres et les rappels, d'un seul toucher");
+ok(await texte(x, "#re-notif") === "", "puis la proposition s'en va");
+await fin(x);
+x = await recu({ session: true });
+await toucher(x, "#vj-commande"); await x.page.waitForTimeout(500);
+ok(des(x, "enregistrer_navigateur").length === 1 && !x.visiteur && await texte(x, "#re-notif") === "", "« Seulement ma commande » : le suivi, et aucune offre");
+await fin(x);
+x = await recu({ session: true });
+await toucher(x, "#vj-plus-tard"); await aller(x, "#/"); await aller(x, "#/commande/c9");
+ok(await texte(x, "#re-notif") === "" && await demandee(x) === 0, "« Plus tard » : plus rien pour cette commande");
+await x.page.evaluate((c) => Panier.memoriser({ ...c, id: "c10" }), CMD()); await aller(x, "#/commande/c10");
+ok(/Suivez votre livraison/.test(await texte(x, "#re-notif")), "la commande suivante le propose à nouveau");
+await fin(x);
+x = await recu({ session: true, accorder: "denied" });
+await toucher(x, "#vj-tout"); await x.page.waitForTimeout(500);
+ok(!des(x, "enregistrer_navigateur").length && !x.visiteur && await texte(x, "#re-notif") === "", "refusé : rien n'est déclaré, et on n'insiste pas");
+await fin(x);
+x = await recu();
+ok(/bonnes affaires/.test(await texte(x, "#re-notif")) && !/livraison en direct/.test(await texte(x, "#re-notif")), "sans compte : les offres, sans promettre un suivi impossible");
+await fin(x);
+x = await recu({ session: true }, CMD({ etat: "remise" }));
+ok(await texte(x, "#re-notif") === "", "commande terminée : rien à suivre");
+await fin(x);
+x = await recu({ session: true }, { ...CMD(), etat: "a_payer" });
+ok(!await x.page.$("#re-notif"), "pas encore payée : rien");
+await fin(x);
+x = await recu({ session: true, android: true });
+await toucher(x, "#vj-non").catch(() => {});
+ok(!/livraison en direct/.test(await texte(x, "#re-notif")), "Android déjà autorisé : le suivi marche, on ne le redemande pas");
+await fin(x);
+x = await recu({ session: true, android: true, permis: false });
+await toucher(x, "#vj-commande");
+ok(await x.page.evaluate(() => window.__reglages === true) && /Suivez votre livraison/.test(await texte(x, "#re-notif")), "Android coupé : les réglages s'ouvrent, la proposition reste");
 await fin(x);
 
 console.log(echecs ? "\n" + echecs + " échec(s)" : "\nTout passe.");

@@ -340,8 +340,8 @@ const Compte = (() => {
       /* (4.15.1) La livraison du SMS a échoué (crédit épuisé, passerelle en
          panne) : GoTrue n'en dit que « … returned from hook: 500 ». */
       if (/hook/i.test(texte) || /^hook_/.test(code)) {
-        throw new Error("Le code par SMS n'a pas pu partir. Le problème vient de chez nous : " +
-          "réessayez un peu plus tard.");
+        throw new Error("Le code par SMS n'a pas pu partir. Vérifiez votre numéro, " +
+          "puis réessayez un peu plus tard.");
       }
       /* LE SMS N'EST PAS OUVERT chez Supabase : fournisseur « Phone »
          éteint. GoTrue le dit en anglais — « Unsupported phone
@@ -959,6 +959,11 @@ const Compte = (() => {
    */
   async function inscrireTelephone(tel, motDePasse, nom) {
     const numero = telInternational(tel);
+    /* (4.16.0) LE NUMÉRO SE VÉRIFIE AVANT L'ENVOI : la passerelle refuse un
+       numéro mal tapé, et sa raison ne revient pas jusqu'au client. */
+    if (INDICATIF === "229" && !/^01\d{8}$/.test(telNational(tel))) {
+      throw new Error("Vérifiez votre numéro : dix chiffres, en commençant par 01.");
+    }
     if (telNational(tel).length < 8) throw new Error("Numéro incomplet.");
     if (String(motDePasse || "").length < 6) {
       throw new Error("Mot de passe trop court : six caractères au minimum.");

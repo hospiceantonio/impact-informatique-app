@@ -92,6 +92,12 @@ globalThis.fetch = async (url, options = {}) => {
     monde.inscriptions.push({ corps, entetes: options.headers || {} });
     return faireReponse({ corps: monde.inscrire(corps) });
   }
+  /* (4.16.0) L'alerte « crédit SMS épuisé ». */
+  if (adresse.endsWith("/rpc/signaler_credit_sms")) {
+    monde.alertes.push(options.headers?.Authorization || "");
+    if (monde.alerteEnPanne) throw new Error("réseau");
+    return faireReponse({ corps: true });
+  }
   if (adresse.endsWith("/rpc/annuler_code_connexion")) {
     monde.annulations.push(JSON.parse(options.body || "{}"));
     return faireReponse({ statut: 204, corps: "" });
@@ -118,6 +124,8 @@ function decor(reglages = {}) {
   monde.appelsGoTrue = [];
   monde.inscriptions = [];
   monde.annulations = [];
+  monde.alertes = [];
+  monde.alerteEnPanne = !!reglages.alerteEnPanne;
   monde.pris = [];
   monde.verdicts = [];
   monde.verdictsEnPanne = reglages.verdictsEnPanne ?? 0;
@@ -426,6 +434,14 @@ verifie(h.statut >= 400,
   "passerelle en échec : le hook le DIT à GoTrue, qui le dira au client");
 verifie(/crédit/i.test(JSON.stringify(h.donnees)),
   "et la raison remonte, au lieu d'un échec muet");
+egal(monde.alertes.join(), "Bearer " + SECRETS.SUPABASE_SERVICE_ROLE_KEY,
+  "crédit épuisé : la base est prévenue, avec la clé de service");
+decor({ alerteEnPanne: true, reponsePasserelle: () => ({ corps: { status: false, code: "INSUFFICIENT_BALANCE" } }) });
+h = await appelerHook(corpsVrai, await signer(corpsVrai));
+verifie(h.statut >= 400 && /crédit/i.test(JSON.stringify(h.donnees)), "l'alerte en panne ne change rien à la réponse");
+decor({ reponsePasserelle: () => ({ corps: { status: false, code: "INVALID_PHONE" } }) });
+await appelerHook(corpsVrai, await signer(corpsVrai));
+egal(monde.alertes.length, 0, "un numéro refusé n'est pas un crédit épuisé");
 
 decor();
 await appelerHook(corpsVrai, await signer(corpsVrai));
