@@ -8809,3 +8809,53 @@ Un trajet déjà mesuré (à 50 m près) ne rappelle pas Google.
    (elle sert aussi aux commandes sans compte ; c'est elle qui exige le
    compte pour un colis).
 3. Le site et les applications en 4.14.0.
+
+## Les visiteurs joignables : des notifications sans compte (4.15.0)
+
+Première des trois étapes des notifications selon ce que le client
+recherche. Sur 30 jours : 6 100 visiteurs, 35 clients joignables — il
+fallait un compte. Désormais un navigateur ou un téléphone Android donne
+son accord **sans compte** (`client/js/visiteur.js`).
+
+- **« Me prévenir »**, sur la fiche d'un produit en rupture ou en
+  approvisionnement : une notification quand il est vraiment revenu
+  (en stock, pas « sur commande », pas masqué, boutique ouverte).
+- **« Offres et nouveautés »** : l'accord est recueilli, avec sa date ;
+  **rien n'est encore envoyé à ce titre** (étape 2). Ce qui est promis à
+  l'écran est à tenir : une par jour, trois par semaine, jamais entre
+  20 h et 8 h.
+- **L'invitation de l'accueil** : après trois produits regardés ;
+  « Plus tard » la fait taire trente jours.
+- **Mon compte → Notifications** (`#/notifications`), sans compte aussi :
+  les offres, les produits attendus, « Ne plus rien recevoir ».
+- **Navigateur de Facebook, Instagram, TikTok** : il ne sait pas recevoir
+  de notification ; sur Android, « Ouvrir dans Chrome » mène au même
+  produit (`/client/?ouvrir=produit/…`). iPhone : il faut BIZZOO sur
+  l'écran d'accueil. L'application iPhone ne reçoit rien : l'écran ne
+  propose rien.
+
+**Ce qui est gardé** (`visiteurs_push`, `attentes_stock`) : une clé tirée
+au hasard par l'appareil, l'adresse d'envoi, la langue, les choix. Aucun
+lien avec un compte ni avec les statistiques. Une demande s'efface après
+90 jours, un appareil pas revu après 180. Les adresses de navigateur ne
+sont admises que chez les services de notification connus.
+
+**L'envoi.** Toutes les cinq minutes de 8 h à 20 h, `prevenir_retours()`
+appelle la fonction Edge `prevenir-visiteurs` s'il y a quelqu'un à
+prévenir ; elle demande la liste à la base (`retours_a_envoyer`, marquée
+au passage). Un raté repart, trois essais ; un appareil disparu s'oublie.
+
+Le même abonnement du navigateur sert au compte (`pushweb.js`) et au
+visiteur : se déconnecter garde « Me prévenir » ; « Désactiver » arrête
+tout.
+
+### À mettre en place
+
+1. La base : `supabase/visiteurs-joignables.sql`.
+2. La fonction : `supabase functions deploy prevenir-visiteurs --no-verify-jwt`
+   (secrets déjà là, ceux de `envoyer-push`).
+3. Le site et les applications en 4.15.0.
+
+Essais : `supabase/tests/…-visiteurs-joignables.sql`,
+`tools/eprouver-prevenir-visiteurs.sh`,
+`tools/banc-visiteurs-joignables.mjs`.
