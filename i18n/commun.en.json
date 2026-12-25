@@ -101,5 +101,7 @@
  "Abonnement du navigateur illisible.": "Unreadable browser subscription.",
  "Jeton de notification invalide.": "Invalid notification token.",
  "Ce produit n'est plus au catalogue.": "This product is no longer in the catalogue.",
- "Vous attendez déjà 30 produits : retirez-en un d'abord.": "You are already waiting for 30 products: remove one first."
+ "Vous attendez déjà 30 produits : retirez-en un d'abord.": "You are already waiting for 30 products: remove one first.",
+ "Crédit SMS épuisé": "SMS credit used up",
+ "Plus aucun code ne part : personne ne peut créer de compte. Rechargez votre compte CREATISINTER.": "No code is being sent: nobody can create an account. Top up your CREATISINTER account."
 }

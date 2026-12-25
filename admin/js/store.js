@@ -1214,6 +1214,18 @@ const Store = (() => {
     journaliser("vendeur", "lieu", "Lieu du vendeur « " + (lieu.nom || "") + " » enregistré", id);
     return lieuDepuis(r);
   }
+  /** (4.16.1) Chez quel vendeur se récupère chaque produit : la règle de la
+      base (« points_retrait »), la même que pour les frais. Nul : illisible. */
+  async function vendeurDuProduit() {
+    try {
+      const l = await Supabase.rpcLecture("points_retrait", {});
+      const m = new Map();
+      for (const v of Array.isArray(l) ? l : []) for (const p of v.produits || []) m.set(p, { id: v.id, nom: v.nom || "Vendeur" });
+      return m;
+    } catch (_) {
+      return null;
+    }
+  }
   /** Le lieu de chaque vendeur, par identifiant (une base d'avant : rien). */
   async function lieuxVendeurs() {
     try {
@@ -1221,7 +1233,7 @@ const Store = (() => {
       const m = new Map();
       for (const x of Array.isArray(l) ? l : []) {
         m.set(x.vendeur_id, { position: typeof x.latitude === "number", horaires: !!x.horaires,
-          adresse: x.adresse || "", nom: x.nom || "" });
+          adresse: x.adresse || "", nom: x.nom || "", tel: x.tel || "" });
       }
       return m;
     } catch (_) {
@@ -4455,7 +4467,7 @@ const Store = (() => {
     statistiquesVentes,
     statistiquesBoutique,
     ETATS_LIGNE, SUITE_LIGNE, devisFaireLivrer, faireLivrer, lirePaiement, majPaiement, majMomopay, majLivraisonKm, connaitVehicule, connaitAccompagnements, soldeLivreur, reglerReceptionLivreur, demanderReversementLivreur, reversementsLivreurs, deciderReversementLivreur, lireRegles, majRegles,
-    statistiquesVisiteurs, alertesSecurite, lireCleCartes, reglerCleCartes, listerVendeurs, lieuVendeur, enregistrerLieuVendeur, lieuxVendeurs, espaceVendeur, produitDisponible, modifierMonNom, reglerReceptionVendeur, demanderReversementVendeur, reversementsVendeurs,
+    statistiquesVisiteurs, alertesSecurite, lireCleCartes, reglerCleCartes, listerVendeurs, lieuVendeur, enregistrerLieuVendeur, lieuxVendeurs, vendeurDuProduit, espaceVendeur, produitDisponible, modifierMonNom, reglerReceptionVendeur, demanderReversementVendeur, reversementsVendeurs,
     deciderReversementVendeur, ventesVendeurs, historiqueParts, connaitVendeurs,
     dernierEnvoiValidation, CHAMPS_A_VALIDER, NOM_DU_CHAMP,
     listerEnAvant, basculerEnAvant, deplacerEnAvant, majDisponibilite, statut, STATUTS, STOCK_BAS,

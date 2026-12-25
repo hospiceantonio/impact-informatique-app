@@ -18,11 +18,15 @@
       d'Instagram ou de TikTok ne savent pas recevoir de notification : on
       propose Chrome au lieu d'un bouton qui échoue.
 
+   (4.16.0) LES RAPPELS SELON CE QU'ON REGARDE : panier oublié, baisse de
+   prix, recherche sans résultat. Un accord À PART (« gouts ») : sans lui,
+   rien ne sort d'ici. Le téléphone dit quel produit, jamais quel prix.
+
    Le suivi des COMMANDES n'est pas ici : push.js et pushweb.js, avec le
    compte.
    ========================================================= */
 const Visiteur = (() => {
-  const CLE = "bizzoo-visiteur-push";        // { cle, adresse, bons_plans, attentes }
+  const CLE = "bizzoo-visiteur-push";        // { cle, adresse, bons_plans, gouts, attentes }
   const CLE_VUS = "bizzoo-visiteur-vus";     // produits regardés sur cet appareil
   const CLE_TAIRE = "bizzoo-visiteur-taire"; // l'invitation fermée : quand
   const VUS_AVANT_INVITATION = 3;
@@ -82,6 +86,7 @@ const Visiteur = (() => {
   function retenir(m, etat) {
     if (etat) {
       m.bons_plans = !!etat.bons_plans;
+      if ("gouts" in etat) m.gouts = !!etat.gouts;
       m.attentes = Array.isArray(etat.attentes) ? etat.attentes : [];
     }
     garder(m);
@@ -141,7 +146,64 @@ const Visiteur = (() => {
   }
 
   /** La permission, l'adresse, et la base le sait. */
-  const activer = async (bonsPlans) => declarer(await adresse(true), bonsPlans);
+  async function activer(bonsPlans, gouts) {
+    const m = await declarer(await adresse(true), bonsPlans);
+    if (gouts) { try { await reglerGouts(true); } catch (_) { /* base d'avant : les offres suffisent */ } }
+    return m;
+  }
+
+  /* ---------- (4.16.0) Ce qu'il regarde, s'il l'a accepté ---------- */
+
+  async function reglerGouts(oui) {
+    const e = await appel("regler_gouts", { la_cle: moi().cle, veut_rappels: oui });
+    if (!e || !("gouts" in e)) throw new Error("Les rappels ne sont pas disponibles pour le moment.");
+    retenir(moi(), e);
+    dernierPanier = null;
+    if (oui) noterPanier();
+  }
+
+  /** En silence : une visite ne doit jamais souffrir d'un rappel. */
+  async function noter(genre, quoi) {
+    const m = moi();
+    if (!m || !m.gouts) return;
+    try {
+      const r = await appel("noter_visiteur", { la_cle: m.cle, le_genre: genre, les_quoi: quoi });
+      /* Nul : la base n'a pas (ou plus) cet accord. On cesse d'envoyer. */
+      if (r === null) { const n = moi(); if (n) { n.gouts = false; garder(n); } }
+    } catch (_) { /* vide */ }
+  }
+
+  let dernierPanier = null;
+  function noterPanier() {
+    if (typeof Panier === "undefined" || !(moi() || {}).gouts) return;
+    /* Catalogue pas encore lu : un panier plein passerait pour vide. */
+    if (!Catalogue.produits().length) return;
+    const liste = [...new Set(Panier.lignes().map((l) => l.produit.id))].sort().slice(0, 30);
+    if (dernierPanier === liste.join()) return;
+    dernierPanier = liste.join();
+    noter("panier", liste);
+  }
+  let minuterie = 0;
+  document.addEventListener("panier:maj", () => {
+    clearTimeout(minuterie);
+    minuterie = setTimeout(noterPanier, 2000);
+  });
+
+  /** Une recherche finie de taper, qui n'a rien donné dans TOUT BIZZOO. */
+  let derniereRecherche = "";
+  function recherche(terme) {
+    const t = String(terme || "").trim();
+    if (t.length < 3 || t === derniereRecherche || Catalogue.rechercher(t).length) return;
+    derniereRecherche = t;
+    noter("recherche", [t.slice(0, 60)]);
+  }
+
+  /** Acheté : on n'en parle plus. */
+  function achat(commande) {
+    const liste = [];
+    for (const b of (commande && commande.boutiques) || []) for (const l of b.lignes || []) if (l.produit_id) liste.push(l.produit_id);
+    if (liste.length) noter("achat", [...new Set(liste)].slice(0, 60));
+  }
 
   /** « Me prévenir » / « Ne plus me prévenir ». */
   async function attendre(produitId, oui) {
@@ -185,6 +247,7 @@ const Visiteur = (() => {
       if (!pont() && !(PushWeb.possible() && Notification.permission === "granted")) return;
       const ou = await adresse(false);
       if (ou) await declarer(ou);
+      noterPanier();
     } catch (_) { /* sans réseau, base d'avant : à la prochaine ouverture */ }
   }
 
@@ -244,6 +307,9 @@ const Visiteur = (() => {
     brancher(UI.$("#vj-retirer", zone), () => attendre(produitId, false), refaire);
   }
 
+  const RETENU = "BIZZOO retient pour cela les produits regardés, le panier et les recherches sans résultat, " +
+    "90 jours au plus, sans votre nom.";
+
   /** L'écran « Notifications » : ce que cet appareil accepte et attend. */
   async function monterChoix(zone) {
     if (!zone) return;
@@ -256,6 +322,9 @@ const Visiteur = (() => {
     if (quoi === "active") {
       html += '<label class="adr-case"><input type="checkbox" id="vj-offres"' + (m.bons_plans ? " checked" : "") +
           "> Offres et nouveautés</label>" +
+        '<label class="adr-case"><input type="checkbox" id="vj-rappels"' + (m.gouts ? " checked" : "") +
+          "> Rappels selon ce que je regarde</label>" +
+        '<p class="aide">Panier oublié, prix qui baisse, produit que vous cherchiez. ' + RETENU + "</p>" +
         '<p class="aide">Une par jour au plus, trois par semaine, jamais entre 20 h et 8 h.</p>' +
         ((m.attentes || []).length
           ? '<div class="vj-liste">' + m.attentes.map((id) => {
@@ -270,13 +339,22 @@ const Visiteur = (() => {
     } else if (quoi === "inactive") {
       html += '<p class="aide">Soyez prévenu des offres et des nouveautés, sans créer de compte : une notification ' +
           "par jour au plus, trois par semaine, jamais entre 20 h et 8 h.</p>" +
+        '<p class="aide">Vous serez aussi prévenu selon ce que vous regardez : panier oublié, prix qui baisse. ' + RETENU + "</p>" +
         '<button type="button" class="btn" id="vj-activer">' + UI.icone("cloche") + "Activer</button>";
     } else {
       html += empechement(quoi);
     }
     zone.innerHTML = html;
     const refaire = () => monterChoix(zone);
-    brancher(UI.$("#vj-activer", zone), () => activer(true), refaire);
+    const rappels = UI.$("#vj-rappels", zone);
+    if (rappels) {
+      rappels.onchange = async () => {
+        rappels.disabled = true;
+        try { await reglerGouts(rappels.checked); } catch (err) { UI.toast(err.message, "err"); }
+        refaire();
+      };
+    }
+    brancher(UI.$("#vj-activer", zone), () => activer(true, true), refaire);
     brancher(UI.$("#vj-stop", zone), oublier, refaire);
     for (const b of UI.$$("[data-vj-retirer]", zone)) brancher(b, () => attendre(b.dataset.vjRetirer, false), refaire);
     const offres = UI.$("#vj-offres", zone);
@@ -290,7 +368,9 @@ const Visiteur = (() => {
   }
 
   /** Un produit regardé de plus : l'invitation attend le troisième. */
-  function vu() {
+  const dejaNotes = new Set();
+  function vu(produitId) {
+    if (produitId && !dejaNotes.has(produitId)) { dejaNotes.add(produitId); noter("vu", [produitId]); }
     const n = Number(lire(CLE_VUS)) || 0;
     if (n < VUS_AVANT_INVITATION) ecrire(CLE_VUS, String(n + 1));
   }
@@ -300,20 +380,83 @@ const Visiteur = (() => {
     if (!zone || (Number(lire(CLE_VUS)) || 0) < VUS_AVANT_INVITATION) return;
     if (Date.now() - (Number(lire(CLE_TAIRE)) || 0) < SILENCE) return;
     if (await etat() !== "inactive" || !zone.isConnected) return;
+    carteOffres(zone);
+  }
+  function carteOffres(zone) {
     zone.innerHTML = '<div class="carte vj-invite"><div class="carte-titre">' + UI.icone("cloche", "ic-sm") +
         " Soyez prévenu des bonnes affaires</div>" +
       '<p class="aide">Offres et nouveautés de BIZZOO, sans créer de compte : une notification par jour au plus, ' +
         "trois par semaine, jamais la nuit.</p>" +
+      '<p class="aide">Aussi quand un prix baisse ou que votre panier attend. ' + RETENU + "</p>" +
       '<div class="btn-rangee"><button type="button" class="btn" id="vj-oui">Me prévenir</button>' +
         '<button type="button" class="btn btn-clair" id="vj-non">Plus tard</button></div></div>';
     const fermer = () => { ecrire(CLE_TAIRE, String(Date.now())); zone.innerHTML = ""; };
     UI.$("#vj-non", zone).onclick = fermer;
     brancher(UI.$("#vj-oui", zone), async () => {
-      await activer(true);
+      await activer(true, true);
       UI.toast("C'est noté. Vous pouvez changer d'avis dans Notifications.", "ok");
     }, fermer);
   }
 
-  return { etat, demarrer, oublier, vu, inviter, monterProduit, monterChoix,
+  /* ---------- (4.16.0) Le reçu d'une commande payée ----------
+     C'est là qu'on a le plus de raisons d'accepter. AVEC UN COMPTE : le
+     suivi de la commande, et les offres si on le veut — un seul toucher
+     pour tout, un autre pour la commande seule. SANS COMPTE, la base n'a
+     personne à prévenir d'une étape : on ne propose que les offres, et on
+     ne promet pas le suivi. « Plus tard » vaut pour cette commande. */
+  const CLE_RECU = "bizzoo-visiteur-push-recu";
+  const compte = () => ({ application: "client", rpc: (n, c) => Compte.rpc(n, c) });
+
+  async function suiviActif() {
+    if (pont()) return typeof pont().jetonPush !== "function" || permisAndroid();
+    return await PushWeb.etat() !== "inactive";      // active, ou impossible ici : rien à demander
+  }
+  async function activerSuivi() {
+    if (pont()) { await adresse(true); await Push.declarer(); return; }
+    await PushWeb.activer(compte());
+  }
+
+  async function inviterRecu(zone, commande) {
+    if (!zone || !commande || window.BizzooIOS || lire(CLE_RECU) === commande.id) return;
+    const finie = (commande.boutiques || []).length &&
+      commande.boutiques.every((b) => b.confirme || b.etat === "remise" || b.etat === "annulee");
+    if (finie) return;
+    const connecte = typeof Compte !== "undefined" && Compte.connecte();
+    const demanderSuivi = connecte && !await suiviActif();
+    const offres = await etat() === "inactive";
+    if (!zone.isConnected) return;
+    if (!demanderSuivi) {
+      if (offres && Date.now() - (Number(lire(CLE_TAIRE)) || 0) >= SILENCE) carteOffres(zone);
+      return;
+    }
+    zone.innerHTML = '<div class="carte vj-invite"><div class="carte-titre">' + UI.icone("cloche", "ic-sm") +
+        " Suivez votre livraison en direct</div>" +
+      '<p class="aide">Une notification à chaque étape de votre commande, même l\'application fermée.</p>' +
+      '<p class="aide">« Tout accepter » ajoute les offres, les baisses de prix et le rappel de votre panier : ' +
+        "une par jour au plus, trois par semaine, jamais la nuit. " + RETENU + "</p>" +
+      '<div class="btn-rangee"><button type="button" class="btn" id="vj-tout">Tout accepter</button>' +
+        '<button type="button" class="btn btn-clair" id="vj-commande">Seulement ma commande</button>' +
+        '<button type="button" class="btn btn-clair" id="vj-plus-tard">Plus tard</button></div></div>';
+    /* Le reçu se redessine quand la commande avance : on reprend la place
+       du moment, pas celle d'avant. */
+    const refaire = () => {
+      const ici = UI.$("#re-notif");
+      if (ici) { ici.innerHTML = ""; inviterRecu(ici, commande); }
+    };
+    UI.$("#vj-plus-tard", zone).onclick = () => { ecrire(CLE_RECU, commande.id); refaire(); };
+    brancher(UI.$("#vj-tout", zone), async () => {
+      await activerSuivi();
+      await activer(true, true);
+      UI.toast("C'est noté. Vous pouvez changer d'avis dans Notifications.", "ok");
+    }, refaire);
+    brancher(UI.$("#vj-commande", zone), async () => {
+      await activerSuivi();
+      ecrire(CLE_RECU, commande.id);                 // ne pas reproposer les offres aussitôt
+      ecrire(CLE_TAIRE, String(Date.now()));
+      UI.toast("C'est noté : vous serez prévenu à chaque étape.", "ok");
+    }, refaire);
+  }
+
+  return { etat, demarrer, oublier, vu, recherche, achat, inviter, inviterRecu, monterProduit, monterChoix,
     adresse: () => (moi() || {}).adresse || "" };
 })();

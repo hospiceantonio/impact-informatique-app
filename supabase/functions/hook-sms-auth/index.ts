@@ -55,6 +55,22 @@ import { envoyerSms, signatureValable } from "../_partage/sms.ts";
 
 const SECRET = Deno.env.get("SMS_HOOK_SECRET") ?? "";
 
+/** (4.16.0) CRÉDIT ÉPUISÉ : la base prévient les superadministrateurs, une
+    fois par heure au plus. Rien n'attend ni n'échoue à cause de cela. */
+async function direCreditEpuise() {
+  const base = Deno.env.get("SUPABASE_URL") ?? "";
+  const service = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  if (!base || !service) return;
+  try {
+    await fetch(base + "/rest/v1/rpc/signaler_credit_sms", {
+      method: "POST",
+      headers: { "apikey": service, "Authorization": "Bearer " + service, "Content-Type": "application/json" },
+      body: "{}",
+      signal: AbortSignal.timeout(2000),
+    });
+  } catch (_) { /* le journal, lui, l'a dit */ }
+}
+
 /* Le message. Court volontairement : un SMS long coûte deux SMS, et le
    client ne lit que les six chiffres. Le nom de l'enseigne y figure pour
    qu'on sache d'où vient le code — c'est ce qui permet de se méfier d'un
@@ -155,6 +171,7 @@ Deno.serve(async (requete) => {
        dire que plus personne ne peut s'inscrire, et cela ne se voit
        nulle part ailleurs. */
     console.error("hook-sms-auth : envoi refusé —", envoi.code, envoi.message);
+    if (envoi.code === "INSUFFICIENT_BALANCE") await direCreditEpuise();
     return new Response(
       JSON.stringify({ error: { http_code: 500, message: envoi.message } }),
       { status: 500, headers: { "Content-Type": "application/json" } },

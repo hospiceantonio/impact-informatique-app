@@ -15,6 +15,10 @@
    qu'elle aurait demandé d'elle-même. La nuit (20 h – 8 h), elle ne rend
    rien.
 
+   (4.16.0) ELLE PORTE AUSSI LES RAPPELS, pour qui les a acceptés : panier
+   oublié, baisse de prix, recherche sans résultat (« relances_a_envoyer »).
+   Les limites — un par jour, trois par semaine — sont tenues par la base.
+
    À part de « envoyer-push », exprès : une panne ici ne doit jamais
    toucher aux notifications des courses et des commandes.
 
@@ -39,6 +43,8 @@ const json = (corps: unknown, statut = 200) =>
 type Retour = {
   id: number; produit_id: string; nom: string; canal: string; adresse: string;
   p256dh: string; auth: string; langue: string;
+  // Un rappel, pas un retour en stock :
+  genre?: string; quoi?: string; prix?: number; prix_avant?: number; combien?: number; devise?: string;
 };
 type Envoi = { ok: boolean; mort?: boolean; message?: string };
 
@@ -53,9 +59,53 @@ async function base(fonction: string, corps: unknown): Promise<unknown> {
   return await r.json().catch(() => null);
 }
 
-const textes = (r: Retour) => r.langue === "en"
-  ? { titre: "Back in stock", corps: r.nom + " is available again on BIZZOO." }
-  : { titre: "De retour en stock", corps: r.nom + " est de nouveau disponible sur BIZZOO." };
+const montant = (n: unknown, devise = "FCFA") =>
+  String(Math.round(Number(n) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, " ") + " " + devise;
+
+type Texte = { titre: string; corps: string; lien: string; id: string; type: string };
+
+/** Ce qui se lit, et où mène le toucher. */
+export function textes(r: Retour): Texte {
+  const en = r.langue === "en";
+  const produit = "#/produit/" + encodeURIComponent(r.produit_id);
+  const autres = Math.max(0, (Number(r.combien) || 1) - 1);
+  if (r.genre === "panier") {
+    const dernier = r.quoi === "1";
+    return {
+      id: "panier", type: "panier_oublie", lien: "#/panier",
+      titre: en ? "Your cart is waiting" : "Votre panier vous attend",
+      corps: (en
+        ? r.nom + (autres ? " and " + autres + " more item" + (autres > 1 ? "s are" : " is") : " is") + " still available."
+        : r.nom + (autres ? " et " + autres + " autre" + (autres > 1 ? "s articles sont" : " article sont") : " est") +
+          " toujours disponible" + (autres ? "s." : ".")) +
+        (dernier ? (en ? " This is our last reminder." : " C'est notre dernier rappel.") : ""),
+    };
+  }
+  if (r.genre === "baisse") {
+    const [neuf, avant] = [montant(r.prix, r.devise), montant(r.prix_avant, r.devise)];
+    return {
+      id: "baisse-" + r.produit_id, type: "baisse_prix", lien: produit,
+      titre: en ? "Price drop" : "Le prix a baissé",
+      corps: r.nom + (en ? ": " + neuf + " instead of " + avant + "." : " : " + neuf + " au lieu de " + avant + "."),
+    };
+  }
+  if (r.genre === "recherche") {
+    return {
+      id: "recherche-" + r.produit_id, type: "recherche_trouvee", lien: produit,
+      titre: en ? "It has arrived on BIZZOO" : "C'est arrivé sur BIZZOO",
+      corps: en ? "You were looking for “" + r.quoi + "”: " + r.nom + " is available."
+        : "Vous cherchiez « " + r.quoi + " » : " + r.nom + " est disponible.",
+    };
+  }
+  return {
+    id: "retour-" + r.produit_id, type: "retour_stock", lien: produit,
+    titre: en ? "Back in stock" : "De retour en stock",
+    corps: r.nom + (en ? " is available again on BIZZOO." : " est de nouveau disponible sur BIZZOO."),
+  };
+}
+
+const valables = (r: unknown) =>
+  (Array.isArray(r) ? r.filter((x) => x && x.id && x.adresse && x.produit_id) : []) as Retour[];
 
 Deno.serve(async (requete) => {
   if (requete.method !== "POST") return json({ ok: false, message: "Méthode non permise" }, 405);
@@ -64,11 +114,17 @@ Deno.serve(async (requete) => {
   /* 1. LA BASE DIT QUI PRÉVENIR — et le note, pour ne pas le redire. */
   let retours: Retour[];
   try {
-    const r = await base("retours_a_envoyer", {});
-    retours = Array.isArray(r) ? r.filter((x) => x && x.id && x.adresse && x.produit_id) as Retour[] : [];
+    retours = valables(await base("retours_a_envoyer", {}));
   } catch (e) {
     console.error("prevenir-visiteurs : " + String(e));
     return json({ ok: false, message: "Base injoignable." }, 502);
+  }
+  /* Les rappels ensuite. Une panne ici ne retient pas les retours en stock,
+     que des gens ont demandés. */
+  try {
+    retours = retours.concat(valables(await base("relances_a_envoyer", {})));
+  } catch (e) {
+    console.error("prevenir-visiteurs : " + String(e));
   }
   if (!retours.length) return json({ ok: true, envoyees: 0, sur: 0 });
 
@@ -83,22 +139,20 @@ Deno.serve(async (requete) => {
   }
 
   const envoyer = async (r: Retour): Promise<Envoi> => {
-    const { titre, corps } = textes(r);
-    const lien = "#/produit/" + encodeURIComponent(r.produit_id);
-    const id = "retour-" + r.produit_id;
+    const { titre, corps, lien, id, type } = textes(r);
     if (r.canal === "android") {
       if (!compte) return { ok: false, message: "Firebase indisponible" };
       return await envoyerAuJeton(compte, acces, r.adresse, {
-        type: "notification", genre: "retour_stock", canal: "client", id, titre, corps, lien, commande: "",
+        type: "notification", genre: type, canal: "client", id, titre, corps, lien, commande: "",
       }, VIE);
     }
     if (!cles) return { ok: false, message: "Web Push n'est pas réglé" };
     return await envoyerWebPush(cles, { endpoint: r.adresse, p256dh: r.p256dh, auth: r.auth },
-      { id, type: "retour_stock", titre, corps, lien, commande: "" }, VIE);
+      { id, type, titre, corps, lien, commande: "" }, VIE);
   };
 
   let envoyees = 0;
-  const rates: number[] = [];
+  const rates: Retour[] = [];
   const messages = new Set<string>();
   for (let i = 0; i < retours.length; i += ENSEMBLE) {
     await Promise.all(retours.slice(i, i + ENSEMBLE).map(async (r) => {
@@ -110,13 +164,18 @@ Deno.serve(async (requete) => {
         try { await base("visiteur_mort", { l_adresse: r.adresse }); } catch (_) { /* à la prochaine */ }
         return;
       }
-      rates.push(r.id);
+      rates.push(r);
       if (envoi.message) messages.add(envoi.message);
     }));
   }
   if (rates.length) {
     console.error("prevenir-visiteurs : " + rates.length + " raté(s) — " + [...messages].join(" | "));
-    try { await base("retours_rates", { les_ids: rates }); } catch (_) { /* perdus : rien de plus à faire */ }
+    /* Deux listes, deux numérotations : ne pas les mélanger. */
+    for (const [nom, lot] of [["retours_rates", rates.filter((r) => !r.genre)],
+                              ["relances_ratees", rates.filter((r) => r.genre)]] as [string, Retour[]][]) {
+      if (!lot.length) continue;
+      try { await base(nom, { les_ids: lot.map((r) => r.id) }); } catch (_) { /* perdus : rien de plus à faire */ }
+    }
   }
   return json({ ok: true, envoyees, sur: retours.length, rates: rates.length });
 });

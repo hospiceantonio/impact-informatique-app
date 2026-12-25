@@ -68,20 +68,38 @@ const VueFaireLivrer = (() => {
   }
 
   /* (3.70.0) Ce qu'on propose pour « Où récupérer la commande » : une
-     ligne par boutique des produits choisis — son nom, son adresse, son
-     numéro. Ce qui manque à la fiche de la boutique, l'équipe l'ajoute. */
-  function retraitPropose() {
-    const ids = [];
+     ligne par lieu — son nom, son adresse, son numéro. Ce qui manque,
+     l'équipe l'ajoute.
+     (4.16.1) DANS UNE BOUTIQUE MULTIVENDEUR, LE LIEU EST CELUI DU VENDEUR
+     du produit, pas la boutique : le livreur partait au mauvais endroit. */
+  let vendeurs = null;   // produit → vendeur (nul : illisible)
+  let lieux = null;      // vendeur → son lieu
+  function lieuxDuPanier() {
+    const vus = new Map();
     for (const a of etat.panier) {
-      const id = (produit(a.produitId) || {}).boutiqueId;
-      if (id && !ids.includes(id)) ids.push(id);
+      const v = vendeurs && vendeurs.get(a.produitId);
+      const boutique = (produit(a.produitId) || {}).boutiqueId;
+      const cle = v ? "v:" + v.id : boutique;
+      if (!cle || vus.has(cle)) continue;
+      if (v) {
+        const l = (lieux && lieux.get(v.id)) || {};
+        vus.set(cle, { nom: l.nom || v.nom, adresse: l.adresse || "", tel: l.tel || "", indicatif: "229", vendeur: true });
+      } else {
+        const b = Store.lireBoutique(boutique) || {};
+        vus.set(cle, { nom: b.nomBoutique || "", adresse: b.adresse || "", tel: b.tel || b.whatsapp || "",
+          indicatif: b.indicatif || "229" });
+      }
     }
-    return ids.map((id) => {
-      const b = Store.lireBoutique(id) || {};
-      const tel = b.tel || b.whatsapp || "";
-      return [b.nomBoutique || "", b.adresse || "",
-        tel ? "Tél. +" + (b.indicatif || "229") + " " + tel : ""].filter(Boolean).join(" — ");
-    }).filter(Boolean).join("\n");
+    return [...vus.values()];
+  }
+  const retraitPropose = () => lieuxDuPanier().map((l) =>
+    [l.nom, l.adresse, l.tel ? "Tél. +" + l.indicatif + " " + l.tel : ""].filter(Boolean).join(" — "))
+    .filter(Boolean).join("\n");
+  /* Ce que la proposition ne sait pas se dit, au lieu de se deviner. */
+  function manqueRetrait() {
+    if (!vendeurs || !lieux) return "Le lieu des vendeurs n'a pas pu être lu : vérifiez l'adresse avant de valider.";
+    const sans = lieuxDuPanier().filter((l) => l.vendeur && !l.adresse).map((l) => l.nom);
+    return sans.length ? "Adresse écrite manquante : " + sans.join(", ") + ". Ajoutez un repère pour le livreur." : "";
   }
 
   /* Les coordonnées cachées dans un lien de carte — Google Maps, OSM —
@@ -105,10 +123,14 @@ const VueFaireLivrer = (() => {
     }
     vue.innerHTML = '<div class="chargement"><span class="chargement-rond"></span>Lecture du catalogue…</div>';
     try {
-      const [liste, paiement] = await Promise.all([
+      const [liste, paiement, parProduit, parVendeur] = await Promise.all([
         Store.listerProduits({ toutesBoutiques: true }),
         Store.lirePaiement().catch(() => ({})),
+        Store.vendeurDuProduit(),
+        Store.lieuxVendeurs(),
       ]);
+      vendeurs = parProduit;
+      lieux = parVendeur;
       /* Un produit masqué ne se commande plus : la base le refuserait. */
       produits = (liste || []).filter((p) => !p.masque);
       /* La part du livreur, pour la dire au moment de saisir les frais. */
@@ -234,8 +256,9 @@ const VueFaireLivrer = (() => {
         UI.champZone({ id: "fl-retrait", label: "Boutique où récupérer la commande", valeur: etat.retrait,
           obligatoire: true, lignes: 3, max: 500,
           placeholder: "Nom de la boutique, adresse ou repère, numéro à appeler",
-          aide: "Proposé d'après les boutiques des produits : corrigez ou complétez. " +
+          aide: "Proposé d'après le lieu des vendeurs et des boutiques : corrigez ou complétez. " +
             "Le livreur le verra dans son alerte et sur la fiche de la course." }) +
+        (manqueRetrait() ? '<p class="aide" id="fl-retrait-manque"><strong>' + e(manqueRetrait()) + "</strong></p>" : "") +
       "</div>" +
 
       /* (3.68.0) LA POSITION EST FACULTATIVE. Donnée, elle montre au

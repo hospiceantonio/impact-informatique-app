@@ -8874,3 +8874,28 @@ CREATISINTER (`INSUFFICIENT_BALANCE` dans les journaux de
 (`over_sms_send_rate_limit` dans ceux de l'authentification).
 
 Essai : `tools/banc-messages-inscription.mjs`.
+
+## Les rappels selon ce que le visiteur regarde (4.16.0)
+
+`supabase/relances-visiteurs.sql`, `supabase/functions/prevenir-visiteurs`, `client/js/visiteur.js`.
+
+- **Un second accord, à part** (`visiteurs_push.gouts`) : « Offres et nouveautés » n'autorise pas à retenir ce qu'on regarde. Le retirer efface tout aussitôt.
+- **Trois rappels**, un seul à la fois, dans cet ordre : panier oublié (trois heures après, puis une dernière fois le lendemain), baisse de prix (5 % au moins sous le prix vu), recherche sans résultat (un produit arrivé après, avec tous les mots).
+- **La promesse est tenue par la base** : un par jour, trois par semaine, jamais entre 20 h et 8 h. Un envoi raté ne compte pas et attend deux heures.
+- **Les prix sont ceux de la base**, jamais ceux du téléphone. Une recherche qui ressemble à un numéro ou à une adresse n'est pas gardée. Tout s'oublie après 90 jours.
+- **Un produit « Non disponible »** (`en_pause`) n'est plus annoncé comme revenu en stock.
+- **Crédit SMS épuisé** : `hook-sms-auth` appelle `signaler_credit_sms()` ; les superadministrateurs sont prévenus, une fois par heure au plus.
+- **Un numéro mal tapé** se dit avant de demander le code (dix chiffres, en commençant par 01).
+- **Sur le reçu d'une commande payée** (`Visiteur.inviterRecu`) : « Tout accepter », « Seulement ma commande » ou « Plus tard ». Sans compte, seules les offres sont proposées : la base n'a personne à prévenir d'une étape.
+
+À appliquer : le SQL, puis `prevenir-visiteurs` et `hook-sms-auth` (tous deux `--no-verify-jwt`).
+
+## Boutique multivendeur : le livreur va chez le vendeur (4.16.1)
+
+`supabase/retrait-vendeur.sql`, `admin/js/vues/faire-livrer.js`.
+
+- **« Faire livrer »** proposait l'adresse de la boutique : il propose celle du vendeur de chaque produit (`points_retrait` + `lieux_vendeurs`). Une adresse écrite manquante, ou des lieux illisibles, se disent à l'écran.
+- **L'alerte du livreur** nomme le vendeur, son adresse et son numéro ; la boutique seulement si des articles y restent à prendre (`aussi_boutique`).
+- **Le livreur le plus proche** se cherche autour du vendeur (`point_retrait_course`).
+
+À appliquer : le SQL. Aucune fonction Edge.

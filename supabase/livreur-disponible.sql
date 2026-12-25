@@ -208,11 +208,16 @@ begin
     into lat, lng
     from public.commandes c where c.id = commande and to_jsonb(c) ->> 'genre_commande' = 'colis';
   if lat is not null and lng is not null then return; end if;
-  select b.latitude, b.longitude into lat, lng
+  -- (4.16.1) Boutique multivendeur : le lieu du VENDEUR, où le livreur ira.
+  select coalesce(vl.latitude, b.latitude), coalesce(vl.longitude, b.longitude) into lat, lng
     from public.commande_lignes l join public.boutiques b on b.id = l.boutique_id
+    left join public.vendeurs_lieux vl on vl.vendeur_id::text = to_jsonb(l) ->> 'vendeur_id'
+          and vl.latitude is not null and to_jsonb(b) ->> 'vendeurs' = 'multiples'
    where l.commande_id = commande and l.etat <> 'annulee'
-     and b.latitude is not null and b.longitude is not null
-   order by b.id limit 1;
+     and coalesce(vl.latitude, b.latitude) is not null
+     and coalesce(vl.longitude, b.longitude) is not null
+   -- Un vendeur sans position passe après : la boutique n'est qu'un repli.
+   order by (to_jsonb(l) ->> 'vendeur_id' is not null and vl.vendeur_id is null), b.id, l.id limit 1;
   if lat is null then
     select p.livraison_latitude, p.livraison_longitude into lat, lng
       from public.paiement p where p.id = 1;

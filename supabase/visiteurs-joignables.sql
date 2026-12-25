@@ -303,6 +303,8 @@ language sql stable security definer set search_path = public as $$
    where a.prevenu_le is null and a.essais < 3
      and coalesce(p.stock, 0) > 0 and not coalesce(p.sur_commande, false)
      and not coalesce(p.masque, false) and coalesce(b.actif, true)
+     -- (4.16.0) Mis « Non disponible » par son vendeur : pas revenu.
+     and not coalesce((to_jsonb(p) ->> 'en_pause')::boolean, false)
      and (p.appro_le is null or p.appro_le < (now() at time zone 'Africa/Porto-Novo')::date)
    order by a.cree_le
    limit 200;

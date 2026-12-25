@@ -27,7 +27,7 @@ const CAS = [
   ["le même numéro redemande trop vite", 429, { error_code: "over_sms_send_rate_limit",
     msg: "For security purposes, you can only request this after 42 seconds." }, /une minute/, /plus tard/],
   ["le SMS n'a pas pu partir", 500, { error_code: "unexpected_failure",
-    msg: "Unexpected status code returned from hook: 500" }, /n'a pas pu partir/, /hook|Unexpected/],
+    msg: "Unexpected status code returned from hook: 500" }, /n'a pas pu partir/, /hook|Unexpected|de chez nous/],
 ];
 
 /* Le vrai formulaire d'inscription du client, puis la même porte de
@@ -58,6 +58,14 @@ for (const app of ["client", "admin", "personnel"]) {
     }, app);
     ok((attendu.test(dit) || (app === "personnel" && /trop faible|attendez une minute/.test(dit)))
       && !jamais.test(dit), nom + " : « " + dit + " »");
+  }
+  if (app === "client") {
+    /* (4.16.0) Un numéro mal tapé se dit AVANT de demander un code. */
+    for (const [tel, bon] of [["0196000000", true], ["+229 01 96 00 00 00", true], ["96000000", false], ["01960000001", false], ["0296000000", false]]) {
+      rendu = [200, { id: "u", phone: "x", identities: [{ id: "i" }] }];
+      const dit = await page.evaluate((t) => Compte.inscrireTelephone(t, "un-mot-de-passe", "Awa").then(() => "", (e) => e.message), tel);
+      ok(bon ? dit === "" : /dix chiffres/.test(dit), "numéro « " + tel + " » : " + (bon ? "accepté" : "« " + dit + " »"));
+    }
   }
   ok(!erreurs.length, "aucune erreur JavaScript" + (erreurs[0] ? " : " + erreurs[0] : ""));
   await ctx.close();

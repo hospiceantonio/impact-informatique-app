@@ -310,6 +310,7 @@ const Panier = (() => {
        ce téléphone : c'est le seul moment où un achat existe. */
     if (etat === "payee" && avant !== "payee" && typeof Pixel !== "undefined") Pixel.achat(c);
     if (etat === "payee" && avant !== "payee" && typeof Audience !== "undefined") Audience.achat();
+    if (etat === "payee" && avant !== "payee" && typeof Visiteur !== "undefined") Visiteur.achat(c);
     return c;
   }
 

@@ -4,6 +4,10 @@
   "Grouped delivery: $1 shops."
  ],
  [
+  "^Récupérer : (.+?) — Tél\\. vendeur : (.+)$",
+  "Pick up: $1 — Seller phone: $2"
+ ],
+ [
   "^Récupérer : (.+?) — Tél\\. boutique : (.+)$",
   "Pick up: $1 — Shop phone: $2"
  ],

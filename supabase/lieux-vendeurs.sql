@@ -1013,7 +1013,11 @@ begin
       'latitude', b.latitude, 'longitude', b.longitude,
       -- (3.78.0) Boutique à vendeurs multiples : chaque vendeur chez qui
       -- récupérer, avec SON lieu, son numéro et ses articles.
-      'vendeurs', public.vendeurs_retrait(commande, boutique)) end,
+      'vendeurs', public.vendeurs_retrait(commande, boutique),
+      -- (4.16.1) Des articles sans vendeur : il faut AUSSI passer à la boutique.
+      'aussi_boutique', exists (select 1 from public.commande_lignes l
+        where l.commande_id = commande and l.boutique_id = boutique and l.etat <> 'annulee'
+          and to_jsonb(l) ->> 'vendeur_id' is null)) end,
     'livraison', jsonb_build_object(
       -- (4.13.0) Un colis va à son destinataire, qui n'est pas forcément
       -- celui qui a payé la course.

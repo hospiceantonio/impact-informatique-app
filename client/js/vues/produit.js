@@ -312,7 +312,7 @@ const VueProduit = (() => {
     const similaires = Catalogue.similaires(p, 4);
     Pixel.produitVu(p, Catalogue.deviseDe(p));
     if (typeof Audience !== "undefined") Audience.produitVu(p.id);
-    if (typeof Visiteur !== "undefined") Visiteur.vu();
+    if (typeof Visiteur !== "undefined") Visiteur.vu(p.id);
 
     /* L'EN-TÊTE DE LA DA : le retour à gauche, le cœur et le panier à
        droite, et pas de titre — le nom du produit est en grand juste
