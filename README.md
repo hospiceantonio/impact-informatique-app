@@ -8899,3 +8899,16 @@ Essai : `tools/banc-messages-inscription.mjs`.
 - **Le livreur le plus proche** se cherche autour du vendeur (`point_retrait_course`).
 
 À appliquer : le SQL. Aucune fonction Edge.
+
+## Les campagnes, et ce que donnent les notifications (4.17.0)
+
+`supabase/campagnes-visiteurs.sql`, `supabase/functions/prevenir-visiteurs`, `admin/js/vues/campagnes.js`, `client/js/visiteur.js`.
+
+- **BIZZOO Admin → Statistiques → « Campagnes et notifications »**, au superadministrateur seul. À tous ceux qui acceptent les offres, ou à ceux d'entre eux qui ont regardé un rayon. Le nombre de personnes est dit avant d'envoyer, et un second toucher est demandé.
+- **Accepter le suivi d'une commande n'est pas accepter les offres** : une campagne n'utilise que `visiteurs_push.bons_plans`, jamais les appareils des comptes.
+- **La même promesse** : campagnes et rappels ensemble, une par jour, trois par semaine, jamais entre 20 h et 8 h. Une campagne vit trois jours, le temps d'atteindre tout le monde ; trois à la fois au plus.
+- **Un produit épuisé** entre-temps ne s'annonce plus ; un rayon supprimé n'écrit à personne.
+- **Les résultats ne disent pas qui** : chaque lien porte un numéro tiré au hasard (`?n=…`), et `suivis_push` ne connaît ni l'appareil, ni le compte, ni la commande. Une vente : une commande payée, passée dans les trois jours après l'ouverture ; montant des articles relu en base.
+- **Cherché, mais introuvable** (`recherches_vides`) : des mots comptés par jour, pour tous les visiteurs. Ni numéro ni adresse e-mail. Un an.
+
+À appliquer : le SQL (après `relances-visiteurs.sql`), puis `prevenir-visiteurs` (`--no-verify-jwt`).

@@ -19,6 +19,10 @@
    oublié, baisse de prix, recherche sans résultat (« relances_a_envoyer »).
    Les limites — un par jour, trois par semaine — sont tenues par la base.
 
+   (4.17.0) ET LES CAMPAGNES (« campagnes_a_envoyer »). Chaque notification
+   porte un numéro tiré au hasard, « ?n=… » : la boutique le rend quand on
+   l'ouvre. La base ne sait pas de quel appareil il vient.
+
    À part de « envoyer-push », exprès : une panne ici ne doit jamais
    toucher aux notifications des courses et des commandes.
 
@@ -45,6 +49,8 @@ type Retour = {
   p256dh: string; auth: string; langue: string;
   // Un rappel, pas un retour en stock :
   genre?: string; quoi?: string; prix?: number; prix_avant?: number; combien?: number; devise?: string;
+  // Une campagne :
+  campagne?: number; titre?: string; corps?: string; ouvre?: string; ouvre_id?: string;
 };
 type Envoi = { ok: boolean; mort?: boolean; message?: string };
 
@@ -69,6 +75,14 @@ export function textes(r: Retour): Texte {
   const en = r.langue === "en";
   const produit = "#/produit/" + encodeURIComponent(r.produit_id);
   const autres = Math.max(0, (Number(r.combien) || 1) - 1);
+  if (r.genre === "campagne") {
+    const cible = encodeURIComponent(r.ouvre_id || "");
+    return {
+      id: "campagne-" + r.campagne, type: "campagne", titre: String(r.titre || ""), corps: String(r.corps || ""),
+      lien: r.ouvre === "promos" ? "#/promos"
+        : cible && ["categorie", "produit", "boutique"].includes(r.ouvre || "") ? "#/" + r.ouvre + "/" + cible : "#/",
+    };
+  }
   if (r.genre === "panier") {
     const dernier = r.quoi === "1";
     return {
@@ -105,7 +119,7 @@ export function textes(r: Retour): Texte {
 }
 
 const valables = (r: unknown) =>
-  (Array.isArray(r) ? r.filter((x) => x && x.id && x.adresse && x.produit_id) : []) as Retour[];
+  (Array.isArray(r) ? r.filter((x) => x && x.id && x.adresse && (x.produit_id || x.genre === "campagne")) : []) as Retour[];
 
 Deno.serve(async (requete) => {
   if (requete.method !== "POST") return json({ ok: false, message: "Méthode non permise" }, 405);
@@ -121,10 +135,12 @@ Deno.serve(async (requete) => {
   }
   /* Les rappels ensuite. Une panne ici ne retient pas les retours en stock,
      que des gens ont demandés. */
-  try {
-    retours = retours.concat(valables(await base("relances_a_envoyer", {})));
-  } catch (e) {
-    console.error("prevenir-visiteurs : " + String(e));
+  for (const source of ["relances_a_envoyer", "campagnes_a_envoyer"]) {
+    try {
+      retours = retours.concat(valables(await base(source, {})));
+    } catch (e) {
+      console.error("prevenir-visiteurs : " + String(e));
+    }
   }
   if (!retours.length) return json({ ok: true, envoyees: 0, sur: 0 });
 
@@ -138,8 +154,9 @@ Deno.serve(async (requete) => {
     if (a.ok) acces = a.jeton; else compte = null;
   }
 
-  const envoyer = async (r: Retour): Promise<Envoi> => {
-    const { titre, corps, lien, id, type } = textes(r);
+  const envoyer = async (r: Retour, jeton: string): Promise<Envoi> => {
+    const { titre, corps, lien: page, id, type } = textes(r);
+    const lien = page + "?n=" + jeton;
     if (r.canal === "android") {
       if (!compte) return { ok: false, message: "Firebase indisponible" };
       return await envoyerAuJeton(compte, acces, r.adresse, {
@@ -155,10 +172,16 @@ Deno.serve(async (requete) => {
   const rates: Retour[] = [];
   const messages = new Set<string>();
   for (let i = 0; i < retours.length; i += ENSEMBLE) {
+    const partis: { jeton: string; genre: string; campagne: number | null }[] = [];
     await Promise.all(retours.slice(i, i + ENSEMBLE).map(async (r) => {
+      const jeton = crypto.randomUUID();
       let envoi: Envoi;
-      try { envoi = await envoyer(r); } catch (e) { envoi = { ok: false, message: String(e) }; }
-      if (envoi.ok) { envoyees++; return; }
+      try { envoi = await envoyer(r, jeton); } catch (e) { envoi = { ok: false, message: String(e) }; }
+      if (envoi.ok) {
+        envoyees++;
+        partis.push({ jeton, genre: r.genre || "retour", campagne: r.campagne ?? null });
+        return;
+      }
       /* 3. UN APPAREIL QUI N'EXISTE PLUS : oublié. Le reste repartira. */
       if (envoi.mort) {
         try { await base("visiteur_mort", { l_adresse: r.adresse }); } catch (_) { /* à la prochaine */ }
@@ -167,6 +190,10 @@ Deno.serve(async (requete) => {
       rates.push(r);
       if (envoi.message) messages.add(envoi.message);
     }));
+    /* Ce qui est vraiment parti. Une panne ici ne fausse que les chiffres. */
+    if (partis.length) {
+      try { await base("noter_envois", { les: partis }); } catch (e) { console.error("prevenir-visiteurs : " + String(e)); }
+    }
   }
   if (rates.length) {
     console.error("prevenir-visiteurs : " + rates.length + " raté(s) — " + [...messages].join(" | "));

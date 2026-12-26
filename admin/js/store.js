@@ -1340,6 +1340,30 @@ const Store = (() => {
     const l = await Supabase.rpcLecture("alertes_securite_recentes", {});
     return Array.isArray(l) ? l : [];
   }
+  /** (4.17.0) Les campagnes et ce que donnent les notifications : des nombres, jamais qui. */
+  async function campagnes() {
+    const l = await Supabase.rpcLecture("campagnes_liste", {});
+    return Array.isArray(l) ? l : [];
+  }
+  async function resultatsNotifications(jours) {
+    return (await Supabase.rpcLecture("resultats_push", { les_jours: jours })) || {};
+  }
+  async function apercuCampagne(categorieId) {
+    return (await Supabase.rpcLecture("apercu_campagne",
+      { la_cible: categorieId ? "categorie" : "tous", la_categorie: categorieId || null })) || {};
+  }
+  async function creerCampagne(c) {
+    const id = await Supabase.rpc("creer_campagne", { le_titre: c.titre, le_corps: c.corps,
+      la_cible: c.categorieId ? "categorie" : "tous", la_categorie: c.categorieId || null,
+      il_ouvre: c.ouvre, quel_id: c.ouvreId || "", quand: c.quand || null });
+    journaliser("reglages", "ajout", "Campagne de notifications : " + c.titre, String(id));
+    return id;
+  }
+  async function arreterCampagne(id) {
+    const oui = await Supabase.rpc("arreter_campagne", { laquelle: Number(id) });
+    if (!oui) throw new Error("Cette campagne est déjà terminée.");
+    journaliser("reglages", "modification", "Campagne de notifications arrêtée", String(id));
+  }
   async function historiqueParts() {
     const l = await Supabase.rpcLecture("parts_vendeurs_historique_liste", {});
     return (Array.isArray(l) ? l : []).map((h) => ({
@@ -4467,7 +4491,7 @@ const Store = (() => {
     statistiquesVentes,
     statistiquesBoutique,
     ETATS_LIGNE, SUITE_LIGNE, devisFaireLivrer, faireLivrer, lirePaiement, majPaiement, majMomopay, majLivraisonKm, connaitVehicule, connaitAccompagnements, soldeLivreur, reglerReceptionLivreur, demanderReversementLivreur, reversementsLivreurs, deciderReversementLivreur, lireRegles, majRegles,
-    statistiquesVisiteurs, alertesSecurite, lireCleCartes, reglerCleCartes, listerVendeurs, lieuVendeur, enregistrerLieuVendeur, lieuxVendeurs, vendeurDuProduit, espaceVendeur, produitDisponible, modifierMonNom, reglerReceptionVendeur, demanderReversementVendeur, reversementsVendeurs,
+    statistiquesVisiteurs, alertesSecurite, campagnes, resultatsNotifications, apercuCampagne, creerCampagne, arreterCampagne, lireCleCartes, reglerCleCartes, listerVendeurs, lieuVendeur, enregistrerLieuVendeur, lieuxVendeurs, vendeurDuProduit, espaceVendeur, produitDisponible, modifierMonNom, reglerReceptionVendeur, demanderReversementVendeur, reversementsVendeurs,
     deciderReversementVendeur, ventesVendeurs, historiqueParts, connaitVendeurs,
     dernierEnvoiValidation, CHAMPS_A_VALIDER, NOM_DU_CHAMP,
     listerEnAvant, basculerEnAvant, deplacerEnAvant, majDisponibilite, statut, STATUTS, STOCK_BAS,
