@@ -1178,22 +1178,24 @@ drop policy if exists "profils suppression admin" on public.profils;
 -- l'administrateur, l'équipe de sa boutique — et la fiche toute fraîche
 -- qu'il est en train de créer : sans la voir, PostgreSQL ne le laisse
 -- pas lui donner son rang (voir « profils modification admin »).
+-- (4.18.0) « (select …) » : chaque droit se vérifie UNE fois par lecture,
+-- pas une fois par ligne. Le sens de la règle ne change pas.
 create policy "profils lecture" on public.profils
   for select to authenticated using (
-    id = auth.uid()
-    or public.est_super()
-    or (public.est_admin() and boutique_id is not null
-        and boutique_id = public.boutique_du_compte())
-    or (public.est_admin() and role = 'moderateur' and not actif
+    id = (select auth.uid())
+    or (select public.est_super())
+    or ((select public.est_admin()) and boutique_id is not null
+        and boutique_id = (select public.boutique_du_compte()))
+    or ((select public.est_admin()) and role = 'moderateur' and not actif
         and boutique_id is null and cree_le > now() - interval '15 minutes')
     -- L'administrateur de BIZZOO voit tous les livreurs (3.59.0).
-    or (public.est_admin_bizzoo() and role = 'livreur')
+    or ((select public.est_admin_bizzoo()) and role = 'livreur')
     -- (3.63.0) Et les modérateurs qu'il a créés. Les colonnes de la LIGNE,
     -- pas une relecture de la table : à la création, la ligne neuve doit se
     -- lire alors que la table garde encore l'ancienne.
-    or (public.est_admin_bizzoo() and role = 'moderateur' and cree_par = auth.uid())
+    or ((select public.est_admin_bizzoo()) and role = 'moderateur' and cree_par = (select auth.uid()))
     -- (3.81.0) Et les vendeurs : il en crée.
-    or (public.est_admin_bizzoo() and role = 'vendeur'));
+    or ((select public.est_admin_bizzoo()) and role = 'vendeur'));
 
 -- Créer, modifier, supprimer un compte : le superadministrateur sans
 -- limite ; l'administrateur seulement des MODÉRATEURS et des LIVREURS
@@ -3996,14 +3998,16 @@ drop policy if exists "lignes suivi"       on public.commande_lignes;
 -- partout, alors sans « peut_voir_commandes() » l'interrupteur éteint
 -- n'aurait rien fermé. Un interrupteur qui ne ferme qu'à l'écran n'est
 -- pas un droit, c'est une décoration.
+-- (4.18.0) « (select …) » : chaque droit se vérifie UNE fois par lecture,
+-- pas une fois par ligne. Le sens de la règle ne change pas.
 create policy "commandes lecture" on public.commandes
   for select to authenticated using (
-    public.est_super()
-    or public.droit_enseigne('commandes')
-    or (public.est_equipe() and not public.est_compte_enseigne() and exists (
+    (select public.est_super())
+    or (select public.droit_enseigne('commandes'))
+    or ((select public.est_equipe()) and not (select public.est_compte_enseigne()) and exists (
           select 1 from public.commande_lignes l
            where l.commande_id = commandes.id
-             and l.boutique_id = public.boutique_du_compte())));
+             and l.boutique_id = (select public.boutique_du_compte()))));
 create policy "lignes lecture" on public.commande_lignes
   for select to authenticated
   using (public.peut_agir_sur(boutique_id) and public.peut_voir_commandes());

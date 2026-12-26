@@ -111,22 +111,24 @@ alter table public.profils add column if not exists a_valider boolean not null d
 -- Les règles des fiches de comptes : l'administrateur de BIZZOO lit les
 -- vendeurs, et en crée (sans boutique).
 drop policy if exists "profils lecture" on public.profils;
+-- (4.18.0) « (select …) » : chaque droit se vérifie UNE fois par lecture,
+-- pas une fois par ligne. Le sens de la règle ne change pas.
 create policy "profils lecture" on public.profils
   for select to authenticated using (
-    id = auth.uid()
-    or public.est_super()
-    or (public.est_admin() and boutique_id is not null
-        and boutique_id = public.boutique_du_compte())
-    or (public.est_admin() and role = 'moderateur' and not actif
+    id = (select auth.uid())
+    or (select public.est_super())
+    or ((select public.est_admin()) and boutique_id is not null
+        and boutique_id = (select public.boutique_du_compte()))
+    or ((select public.est_admin()) and role = 'moderateur' and not actif
         and boutique_id is null and cree_le > now() - interval '15 minutes')
     -- L'administrateur de BIZZOO voit tous les livreurs (3.59.0).
-    or (public.est_admin_bizzoo() and role = 'livreur')
+    or ((select public.est_admin_bizzoo()) and role = 'livreur')
     -- (3.63.0) Et les modérateurs qu'il a créés. Les colonnes de la LIGNE,
     -- pas une relecture de la table : à la création, la ligne neuve doit se
     -- lire alors que la table garde encore l'ancienne.
-    or (public.est_admin_bizzoo() and role = 'moderateur' and cree_par = auth.uid())
+    or ((select public.est_admin_bizzoo()) and role = 'moderateur' and cree_par = (select auth.uid()))
     -- (3.81.0) Et les vendeurs : il en crée.
-    or (public.est_admin_bizzoo() and role = 'vendeur'));
+    or ((select public.est_admin_bizzoo()) and role = 'vendeur'));
 
 drop policy if exists "profils ajout admin" on public.profils;
 create policy "profils ajout admin" on public.profils
