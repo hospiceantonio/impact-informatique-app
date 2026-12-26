@@ -28667,7 +28667,7 @@ language sql volatile security definer set search_path = public as $$
     from public.commandes n
    where n.id = cible and n.client_id is not null
      and c.client_id = n.client_id and c.id <> n.id and c.etat = 'a_payer' and c.reserve_jusqua > now()
-     and (c.tentative_le is null or c.tentative_le < now() - interval '3 minutes');
+     and (c.tentative_le is null or c.tentative_le < now() - interval '30 minutes');
 $$;
 revoke all on function public.liberer_reserves(text) from public, anon, authenticated;
 
@@ -28736,3 +28736,38 @@ begin
 end $$;
 revoke all on function public.reserver_commande(text) from public, anon, authenticated;
 grant execute on function public.reserver_commande(text) to service_role;
+
+-- ---------- (4.18.2) 3. Une demande partie garde ses pièces ----------
+-- Une demande Mobile Money déjà sur le téléphone ne se rappelle pas : tant
+-- que le client peut encore la valider, personne d'autre n'a ses pièces.
+-- Trente minutes : le versement le plus lent constaté en a pris vingt et une.
+create or replace function public.commande_demande_partie() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.etat = 'a_payer' and new.tentative_le is not null
+     and new.tentative_le is distinct from old.tentative_le then
+    new.reserve_jusqua := now() + interval '30 minutes';
+  end if;
+  return new;
+end $$;
+revoke all on function public.commande_demande_partie() from public, anon, authenticated;
+drop trigger if exists commandes_zz_demande on public.commandes;
+create trigger commandes_zz_demande before update of tentative_le on public.commandes
+  for each row execute function public.commande_demande_partie();
+
+-- FeexPay dit « FAILED » : plus rien à attendre, les pièces repartent tout
+-- de suite. Seulement si c'est bien la DERNIÈRE demande de la commande.
+create or replace function public.liberer_commande(cible text, reference_vue text) returns boolean
+language plpgsql volatile security definer set search_path = public as $$
+declare fait int;
+begin
+  perform set_config('bizzoo.interne', 'oui', true);
+  update public.commandes set reserve_jusqua = null
+   where id = cible and etat = 'a_payer' and fournisseur_ref = reference_vue
+     and coalesce(reference_vue, '') <> '' and reserve_jusqua is not null;
+  get diagnostics fait = row_count;
+  perform set_config('bizzoo.interne', '', true);
+  return fait > 0;
+end $$;
+revoke all on function public.liberer_commande(text, text) from public, anon, authenticated;
+grant execute on function public.liberer_commande(text, text) to service_role;

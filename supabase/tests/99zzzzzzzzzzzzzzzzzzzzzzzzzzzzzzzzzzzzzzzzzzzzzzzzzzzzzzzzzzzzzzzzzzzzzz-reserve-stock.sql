@@ -41,8 +41,20 @@ select essai.egal(:'c' like 'cmd_%', true, 'dix minutes sans payer : la pièce d
 select essai.egal(jsonb_array_length(public.reserver_commande(:'b')), 1, 'B, revenu trop tard, ne peut plus payer');
 select public.marquer_payee(x, 'trx_'||x, (select coalesce(acompte,total) from public.commandes where id=x), 'feexpay') from unnest(array[:'a2',:'c']) x \g /dev/null
 select essai.egal((select stock from public.produits where id='res_t'), 0, 'payées : stock à zéro, trois vendus, pas un de plus');
+-- (4.18.2) la demande partie sur le téléphone
+select essai.egal(pg_temp.commande(:B::uuid,'97418102',1) like 'REFUS%', true, 'stock à zéro : aucune commande');
+select essai.egal(jsonb_array_length(public.reserver_commande(:'b')), 1, 'stock à zéro : aucun paiement ne part');
+update public.produits set stock = 1 where id='res_t';
+select pg_temp.commande(:A::uuid,'97418101',1) as d \gset
+select essai.egal(public.noter_reference(:'d','REFD1','feexpay','MTN')::text, 'true', 'la demande part');
+select essai.egal((select reserve_jusqua > now() + interval '29 minutes' from public.commandes where id=:'d'), true, 'sa pièce est gardée 30 minutes');
+select essai.egal(pg_temp.commande(:A::uuid,'97418101',1) like 'REFUS%', true, 'même lui ne la reprend pas tant qu''il peut encore valider');
+select essai.egal(public.liberer_commande(:'d','AUTRE'), false, 'l''échec d''une autre demande ne libère rien');
+select essai.egal(public.liberer_commande(:'d','REFD1'), true, 'échec confirmé : la pièce repart');
+select essai.egal(pg_temp.commande(:B::uuid,'97418102',1) like 'cmd_%', true, 'et B la prend aussitôt');
 update public.produits set sur_commande = true where id='res_t';
 select essai.egal(pg_temp.commande(:B::uuid,'97418102',5) like 'cmd_%', true, '« sur commande » : aucun plafond, comme avant');
 set role authenticated;
 select essai.refuse($$select public.reserver_commande('x')$$, 'personne ne réserve à la main');
+select essai.refuse($$select public.liberer_commande('x','y')$$, 'ni ne libère');
 reset role;

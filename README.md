@@ -8930,6 +8930,8 @@ Banc : `tools/banc-catalogue-leger.mjs`. Base : `supabase/catalogue-leger.sql`, 
 
 Le 26 décembre 2026, 3 tickets en stock, plus de 140 payés : le stock ne baissait qu'au paiement confirmé, et 285 commandes sont passées en une minute. Désormais une commande à payer garde ses pièces **dix minutes** (`commandes.reserve_jusqua`), et l'Edge Function `feexpay` reprend cette réserve juste avant de faire sonner le téléphone (`reserver_commande`). Un verrou par produit fait passer les commandes simultanées l'une après l'autre. « Sur commande » et approvisionnement n'ont pas de plafond, comme avant.
 
+**(4.18.2)** Une fois la demande partie sur le téléphone, la réserve dure **trente minutes** (versement le plus lent constaté : vingt et une) ; un échec confirmé par FeexPay la rend aussitôt (`liberer_commande`).
+
 Reste un cas rare : un versement confirmé après l'échéance de sa réserve. L'argent est pris, la commande est payée, et la boutique reçoit « Stock insuffisant », comme avant.
 
-À appliquer dans l'ordre : `supabase/reserve-stock.sql`, **puis** la fonction `feexpay`. Rien à déposer sur le site.
+À appliquer dans l'ordre : `supabase/reserve-stock.sql`, **puis** les fonctions `feexpay` et `feexpay-webhook`. Rien à déposer sur le site.

@@ -190,6 +190,10 @@ Deno.serve(async (requete: Request): Promise<Response> => {
   const statut = await reponse.json().catch(() => ({})) as Record<string, unknown>;
   const etat = champ(statut, ["status", "state"]).toUpperCase();
   if (etat !== "SUCCESSFUL" && etat !== "SUCCESS") {
+    /* (4.18.2) Un échec définitif rend tout de suite les pièces réservées. */
+    if (etat === "FAILED") {
+      await rpc("liberer_commande", { cible: commande["id"], reference_vue: reference }).catch(() => null);
+    }
     return ok({ ignore: "paiement non abouti", statut: etat || "PENDING" });
   }
 

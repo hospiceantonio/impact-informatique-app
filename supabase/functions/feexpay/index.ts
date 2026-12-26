@@ -551,6 +551,8 @@ async function verifier(commande: Record<string, unknown>) {
   if (etatFeex.toUpperCase() === "FAILED") {
     console.error("feexpay/verifier ← FAILED", reference,
       champ(statut, ["reason", "responsemsg"]));
+    /* (4.18.2) Rien ne viendra plus : ses pièces repartent aux autres. */
+    await rpc("liberer_commande", { cible: commande["id"], reference_vue: reference }).catch(() => null);
     return repondre({
       etat: "a_payer", echoue: true,
       erreur: "Le versement n'a pas abouti. Vérifiez votre solde, puis " +
@@ -600,12 +602,12 @@ async function verifier(commande: Record<string, unknown>) {
      - SUCCESSFUL : le client a payé — on valide le versement, comme
        « verifier », et l'on refuse d'annuler ;
      - PENDING : la demande attend encore sur son téléphone. On refuse,
-       sauf si elle date de plus d'un quart d'heure : une demande Mobile
+       sauf si elle date de plus d'une demi-heure : une demande Mobile
        Money expire bien avant. Et si un versement arrivait malgré tout,
        « marquer_payee » remettrait la commande à « payée » : l'argent
        d'un client ne se perd jamais dans une commande annulée ;
      - FeexPay injoignable ou illisible : on ne sait pas, on refuse. */
-const EXPIRE_APRES_MS = 15 * 60 * 1000;
+const EXPIRE_APRES_MS = 30 * 60 * 1000;
 
 async function annuler(commande: Record<string, unknown>) {
   const etat = String(commande["etat"] ?? "");
