@@ -1668,9 +1668,12 @@ create trigger clients_ecriture
 -- 4. Ce qu'un client voit de lui-même
 -- ---------------------------------------------------------
 drop policy if exists "clients lecture" on public.clients;
+-- LES « (select …) » NE SONT PAS DÉCORATIFS : le contrôle se fait une fois
+-- par lecture, et non une fois par client. Sans eux, lire sa propre fiche
+-- prenait dix secondes avec 1 700 comptes (panne du 26 décembre 2026).
 create policy "clients lecture" on public.clients
   for select to authenticated
-  using (id = auth.uid() or public.est_super());
+  using (id = (select auth.uid()) or (select public.est_super()));
 
 drop policy if exists "clients creation" on public.clients;
 create policy "clients creation" on public.clients
