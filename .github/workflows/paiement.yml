@@ -13,6 +13,7 @@ on:
       - "tools/eprouver-paiement.sh"
       - "tools/eprouver-sms.sh"
       - "tools/eprouver-reversement.sh"
+      - "tools/eprouver-remboursement.sh"
       - "tools/eprouver-live.sh"
       - "tools/eprouver-rh-push.sh"
       - "tools/eprouver-reveil.sh"
@@ -45,6 +46,8 @@ jobs:
       # le gestionnaire, et rien ne s'écrit « payé » sans leur API de statut.
       - name: Forcer les portes du reversement des salaires
         run: bash tools/eprouver-reversement.sh
+      - name: Forcer les portes du remboursement groupé
+        run: bash tools/eprouver-remboursement.sh
 
       # (4.11.0) Le réveil du suivi de position : la base seule dit qui
       # réveiller, et le message ne s'affiche pas.
