@@ -181,6 +181,13 @@ async function envoyer(envoi: string, jeton: string): Promise<Response> {
     await noter(envoi, "a_envoyer", "", trace);
     return repondre({ erreur: "FeexPay reçoit trop de demandes : réessayez dans une minute. Rien n'est parti pour ce client." }, 429);
   }
+  if (champ(d, ["code"]) === "PAYOUTS_DISABLED") {
+    /* (4.18.4) Un 503, mais sans doute possible : FeexPay a fermé ses
+       envois, rien n'est parti. Le client reste à rembourser. */
+    const message = "FeexPay a désactivé les envois d'argent pour le moment. Rien n'est parti : demandez-leur de les réactiver, puis réessayez.";
+    await noter(envoi, "a_envoyer", "", trace, message);
+    return repondre({ erreur: message }, 503);
+  }
   const reference = champ(d, ["reference", "transref"]).replace(/[^A-Za-z0-9_-]/g, "");
   if (r.status >= 400 && r.status < 500 && r.status !== 408) {
     const message = "Refusé par FeexPay : " + (champ(d, ["message", "error", "detail"]) || "sans explication");
