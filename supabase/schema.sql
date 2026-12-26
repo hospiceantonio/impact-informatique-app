@@ -1178,22 +1178,24 @@ drop policy if exists "profils suppression admin" on public.profils;
 -- l'administrateur, l'équipe de sa boutique — et la fiche toute fraîche
 -- qu'il est en train de créer : sans la voir, PostgreSQL ne le laisse
 -- pas lui donner son rang (voir « profils modification admin »).
+-- (4.18.0) « (select …) » : chaque droit se vérifie UNE fois par lecture,
+-- pas une fois par ligne. Le sens de la règle ne change pas.
 create policy "profils lecture" on public.profils
   for select to authenticated using (
-    id = auth.uid()
-    or public.est_super()
-    or (public.est_admin() and boutique_id is not null
-        and boutique_id = public.boutique_du_compte())
-    or (public.est_admin() and role = 'moderateur' and not actif
+    id = (select auth.uid())
+    or (select public.est_super())
+    or ((select public.est_admin()) and boutique_id is not null
+        and boutique_id = (select public.boutique_du_compte()))
+    or ((select public.est_admin()) and role = 'moderateur' and not actif
         and boutique_id is null and cree_le > now() - interval '15 minutes')
     -- L'administrateur de BIZZOO voit tous les livreurs (3.59.0).
-    or (public.est_admin_bizzoo() and role = 'livreur')
+    or ((select public.est_admin_bizzoo()) and role = 'livreur')
     -- (3.63.0) Et les modérateurs qu'il a créés. Les colonnes de la LIGNE,
     -- pas une relecture de la table : à la création, la ligne neuve doit se
     -- lire alors que la table garde encore l'ancienne.
-    or (public.est_admin_bizzoo() and role = 'moderateur' and cree_par = auth.uid())
+    or ((select public.est_admin_bizzoo()) and role = 'moderateur' and cree_par = (select auth.uid()))
     -- (3.81.0) Et les vendeurs : il en crée.
-    or (public.est_admin_bizzoo() and role = 'vendeur'));
+    or ((select public.est_admin_bizzoo()) and role = 'vendeur'));
 
 -- Créer, modifier, supprimer un compte : le superadministrateur sans
 -- limite ; l'administrateur seulement des MODÉRATEURS et des LIVREURS
@@ -1668,9 +1670,12 @@ create trigger clients_ecriture
 -- 4. Ce qu'un client voit de lui-même
 -- ---------------------------------------------------------
 drop policy if exists "clients lecture" on public.clients;
+-- LES « (select …) » NE SONT PAS DÉCORATIFS : le contrôle se fait une fois
+-- par lecture, et non une fois par client. Sans eux, lire sa propre fiche
+-- prenait dix secondes avec 1 700 comptes (panne du 26 décembre 2026).
 create policy "clients lecture" on public.clients
   for select to authenticated
-  using (id = auth.uid() or public.est_super());
+  using (id = (select auth.uid()) or (select public.est_super()));
 
 drop policy if exists "clients creation" on public.clients;
 create policy "clients creation" on public.clients
@@ -3993,14 +3998,16 @@ drop policy if exists "lignes suivi"       on public.commande_lignes;
 -- partout, alors sans « peut_voir_commandes() » l'interrupteur éteint
 -- n'aurait rien fermé. Un interrupteur qui ne ferme qu'à l'écran n'est
 -- pas un droit, c'est une décoration.
+-- (4.18.0) « (select …) » : chaque droit se vérifie UNE fois par lecture,
+-- pas une fois par ligne. Le sens de la règle ne change pas.
 create policy "commandes lecture" on public.commandes
   for select to authenticated using (
-    public.est_super()
-    or public.droit_enseigne('commandes')
-    or (public.est_equipe() and not public.est_compte_enseigne() and exists (
+    (select public.est_super())
+    or (select public.droit_enseigne('commandes'))
+    or ((select public.est_equipe()) and not (select public.est_compte_enseigne()) and exists (
           select 1 from public.commande_lignes l
            where l.commande_id = commandes.id
-             and l.boutique_id = public.boutique_du_compte())));
+             and l.boutique_id = (select public.boutique_du_compte()))));
 create policy "lignes lecture" on public.commande_lignes
   for select to authenticated
   using (public.peut_agir_sur(boutique_id) and public.peut_voir_commandes());
@@ -7560,14 +7567,34 @@ revoke all on function public.commande_pour_paiement(text, text)
 -- sauf « sur commande » ou en approvisionnement, comme à la commande
 -- (« creer_commande »). Le stock d'une commande à payer n'est pas encore
 -- pris : on compare à ce qui reste.
+-- (4.18.1) Voir supabase/reserve-stock.sql, en fin de fichier.
+alter table public.commandes add column if not exists acompte int;
+alter table public.commandes add column if not exists reserve_jusqua timestamptz;
+create index if not exists commandes_reserve_idx on public.commandes (reserve_jusqua)
+  where etat = 'a_payer' and reserve_jusqua is not null;
+
+-- Les pièces d'un produit que d'AUTRES commandes sont en train de payer.
+create or replace function public.pieces_reservees(produit text, sauf text) returns int
+language sql stable security definer set search_path = public as $$
+  select coalesce(sum(l.quantite), 0)::int
+    from public.commandes c join public.commande_lignes l on l.commande_id = c.id
+   where c.etat = 'a_payer' and c.reserve_jusqua > now() and c.id <> coalesce(sauf, '')
+     and l.produit_id = produit and l.etat <> 'annulee';
+$$;
+revoke all on function public.pieces_reservees(text, text) from public, anon, authenticated;
+
+-- (3.75.0, 4.18.1) Ce qui manque à une commande pour être livrée.
+-- « reserve » : la pièce existe, mais un autre client est en train de la payer.
 create or replace function public.manquants_de_commande(cible text) returns jsonb
 language sql stable security definer set search_path = public as $$
   select coalesce(jsonb_agg(jsonb_build_object(
-           'produit_id', x.pid, 'nom', x.nom, 'demande', x.q, 'reste', x.reste) order by x.nom), '[]'::jsonb)
+           'produit_id', x.pid, 'nom', x.nom, 'demande', x.q, 'reste', greatest(0, x.reste - x.pris),
+           'reserve', not x.retire and x.q <= x.reste) order by x.nom), '[]'::jsonb)
     from (
       select l.produit_id as pid, min(coalesce(nullif(p.nom, ''), l.nom)) as nom, sum(l.quantite)::int as q,
              case when p.id is null or coalesce(p.masque, false) then 0
                   else greatest(coalesce(p.stock, 0), 0) end as reste,
+             public.pieces_reservees(l.produit_id, cible) as pris,
              (p.id is null or coalesce(p.masque, false)) as retire,
              (coalesce(p.sur_commande, false) or (p.appro_le is not null and p.appro_le >= current_date)) as sans_plafond
         from public.commande_lignes l
@@ -7575,7 +7602,7 @@ language sql stable security definer set search_path = public as $$
        where l.commande_id = cible and l.etat <> 'annulee'
        group by l.produit_id, p.id, p.masque, p.stock, p.sur_commande, p.appro_le
     ) x
-   where x.retire or (not x.sans_plafond and x.q > x.reste);
+   where x.retire or (not x.sans_plafond and x.q > x.reste - x.pris);
 $$;
 revoke all on function public.manquants_de_commande(text) from public, anon, authenticated;
 
@@ -28556,3 +28583,191 @@ begin
     perform cron.schedule('visiteurs-menage-campagnes', '37 3 * * *', 'select public.menage_campagnes()');
   end if;
 end $$;
+
+-- =========================================================
+-- BIZZOO 4.18.0 — « Quelque chose a changé ? »
+-- (supabase/catalogue-leger.sql)
+-- =========================================================
+-- Chaque téléphone ouvert reprenait TOUT le catalogue toutes les 45
+-- secondes, changé ou non : c'est ce qui a mis la base à genoux le
+-- 26 décembre 2026. Il pose désormais une question de quelques
+-- millisecondes, et ne reprend que ce qui a changé.
+--
+-- « xmin » est le numéro de la dernière écriture d'une ligne : PostgreSQL
+-- le tient lui-même, aucune modification ne peut l'oublier (une colonne
+-- « modifie_le », si). Compte, somme et maximum : un ajout, une
+-- modification ou une suppression change au moins l'un des trois.
+--
+-- Rien de lisible ne sort d'ici : des compteurs, et l'identifiant de
+-- produits que le catalogue public montre déjà.
+
+create or replace function public.etat_catalogue(avec_produits boolean default false) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object(
+    'enseigne', (select concat_ws(':', count(*), sum(t.xmin::text::bigint), max(t.xmin::text::bigint)) from public.boutique t),
+    'boutiques', (select concat_ws(':', count(*), sum(t.xmin::text::bigint), max(t.xmin::text::bigint)) from public.boutiques t),
+    'categories', (select concat_ws(':', count(*), sum(t.xmin::text::bigint), max(t.xmin::text::bigint)) from public.categories t)
+      || '/' || (select concat_ws(':', count(*), sum(t.xmin::text::bigint), max(t.xmin::text::bigint)) from public.sous_categories t),
+    'slides', (select concat_ws(':', count(*), sum(t.xmin::text::bigint), max(t.xmin::text::bigint)) from public.slides t),
+    'produits', (select concat_ws(':', count(*), sum(t.xmin::text::bigint), max(t.xmin::text::bigint)) from public.produits t),
+    -- Où se récupère un article, et les prix d'un revendeur : des tables
+    -- que le client ne lit pas.
+    'points', (select concat_ws(':', count(*), sum(t.xmin::text::bigint), max(t.xmin::text::bigint)) from public.produits_prive t)
+      || '/' || (select concat_ws(':', count(*), sum(t.xmin::text::bigint), max(t.xmin::text::bigint)) from public.vendeurs_lieux t)
+      || '/' || (select md5(coalesce(string_agg(v.id::text || coalesce(v.nom, ''), ',' order by v.id), ''))
+                   from public.profils v where v.role = 'vendeur'))
+    || case when avec_produits then jsonb_build_object('empreintes',
+         (select coalesce(jsonb_object_agg(t.id, t.xmin::text), '{}'::jsonb) from public.produits t))
+       else '{}'::jsonb end;
+$$;
+revoke all on function public.etat_catalogue(boolean) from public;
+grant execute on function public.etat_catalogue(boolean) to anon, authenticated;
+
+-- =========================================================
+-- BIZZOO 4.18.1 — Une commande réserve ses pièces, le temps de payer
+-- (supabase/reserve-stock.sql)
+-- =========================================================
+-- LE 26 DÉCEMBRE 2026, trois tickets en stock, 141 payés : le stock ne
+-- baisse qu'au paiement, et 285 commandes sont passées en une minute,
+-- avant le premier versement confirmé.
+--
+-- Désormais une commande à payer garde ses pièces DIX MINUTES, comptées
+-- depuis la commande puis depuis chaque demande de paiement. Passé ce
+-- délai, elles reviennent aux autres ; payer redemande alors sa réserve.
+--
+-- « sur commande » et approvisionnement : pas de plafond, donc rien à
+-- réserver, comme avant. Le stock affiché ne change pas : seul le
+-- paiement le fait baisser.
+--
+-- UN VERROU PAR PRODUIT (advisory) : deux commandes simultanées de la
+-- dernière pièce passent l'une après l'autre, et la seconde voit la
+-- première. Toujours dans le même ordre : pas d'attente croisée.
+
+
+
+create or replace function public.verrouiller_produits(cible text) returns void
+language plpgsql volatile security definer set search_path = public as $$
+declare pid text;
+begin
+  for pid in select distinct l.produit_id from public.commande_lignes l
+               join public.produits p on p.id = l.produit_id
+              where l.commande_id = cible and not coalesce(p.sur_commande, false)
+                and (p.appro_le is null or p.appro_le < current_date)
+              order by 1 loop
+    perform pg_advisory_xact_lock(4181, hashtext(pid));
+  end loop;
+end $$;
+revoke all on function public.verrouiller_produits(text) from public, anon, authenticated;
+
+-- Le même client recommence : son panier d'avant ne le bloque pas, sauf si
+-- un paiement vient de partir.
+create or replace function public.liberer_reserves(cible text) returns void
+language sql volatile security definer set search_path = public as $$
+  update public.commandes c set reserve_jusqua = null
+    from public.commandes n
+   where n.id = cible and n.client_id is not null
+     and c.client_id = n.client_id and c.id <> n.id and c.etat = 'a_payer' and c.reserve_jusqua > now()
+     and (c.tentative_le is null or c.tentative_le < now() - interval '30 minutes');
+$$;
+revoke all on function public.liberer_reserves(text) from public, anon, authenticated;
+
+-- ---------- 1. À la commande ----------
+-- Tôt et sans verrou : quand tout est déjà réservé, inutile de calculer
+-- la livraison pour refuser à la fin.
+create or replace function public.ligne_deja_reservee() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare p record;
+begin
+  perform public.liberer_reserves(new.commande_id);
+  select pr.nom, greatest(coalesce(pr.stock, 0), 0) as stock into p from public.produits pr
+   where pr.id = new.produit_id and not coalesce(pr.sur_commande, false)
+     and (pr.appro_le is null or pr.appro_le < current_date);
+  -- Plus que le stock lui-même : « creer_commande » le dit, avec le chiffre.
+  if found and new.quantite <= p.stock
+     and new.quantite > p.stock - public.pieces_reservees(new.produit_id, new.commande_id) then
+    raise exception '« % » : d''autres clients sont en train de payer les dernières pièces. Réessayez dans 10 minutes.', p.nom
+      using errcode = 'P0001';
+  end if;
+  return new;
+end $$;
+revoke all on function public.ligne_deja_reservee() from public, anon, authenticated;
+drop trigger if exists lignes_00_reserve on public.commande_lignes;
+create trigger lignes_00_reserve before insert on public.commande_lignes
+  for each row execute function public.ligne_deja_reservee();
+
+-- « creer_commande » finit toujours par poser l'acompte : c'est là, lignes
+-- et prix connus, que la commande prend sa réserve ou se refuse.
+create or replace function public.commande_reserve() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare manque jsonb;
+begin
+  if new.etat <> 'a_payer' or old.acompte is not null or new.acompte is null then return new; end if;
+  perform public.liberer_reserves(new.id);
+  perform public.verrouiller_produits(new.id);
+  select m into manque from jsonb_array_elements(public.manquants_de_commande(new.id)) m limit 1;
+  if manque is not null then
+    raise exception '« % » : d''autres clients sont en train de payer les dernières pièces. Réessayez dans 10 minutes.', manque ->> 'nom'
+      using errcode = 'P0001';
+  end if;
+  new.reserve_jusqua := now() + interval '10 minutes';
+  return new;
+end $$;
+revoke all on function public.commande_reserve() from public, anon, authenticated;
+drop trigger if exists commandes_zz_reserve on public.commandes;
+create trigger commandes_zz_reserve before update of acompte on public.commandes
+  for each row execute function public.commande_reserve();
+
+-- ---------- 2. Au paiement ----------
+-- La fonction « feexpay » l'appelle juste avant de faire sonner le
+-- téléphone. Rien ne manque : la réserve repart pour dix minutes.
+create or replace function public.reserver_commande(cible text) returns jsonb
+language plpgsql volatile security definer set search_path = public as $$
+declare manque jsonb;
+begin
+  perform public.verrouiller_produits(cible);
+  manque := public.manquants_de_commande(cible);
+  if manque = '[]'::jsonb then
+    perform set_config('bizzoo.interne', 'oui', true);
+    update public.commandes set reserve_jusqua = now() + interval '10 minutes'
+     where id = cible and etat = 'a_payer';
+    perform set_config('bizzoo.interne', '', true);
+  end if;
+  return manque;
+end $$;
+revoke all on function public.reserver_commande(text) from public, anon, authenticated;
+grant execute on function public.reserver_commande(text) to service_role;
+
+-- ---------- (4.18.2) 3. Une demande partie garde ses pièces ----------
+-- Une demande Mobile Money déjà sur le téléphone ne se rappelle pas : tant
+-- que le client peut encore la valider, personne d'autre n'a ses pièces.
+-- Trente minutes : le versement le plus lent constaté en a pris vingt et une.
+create or replace function public.commande_demande_partie() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.etat = 'a_payer' and new.tentative_le is not null
+     and new.tentative_le is distinct from old.tentative_le then
+    new.reserve_jusqua := now() + interval '30 minutes';
+  end if;
+  return new;
+end $$;
+revoke all on function public.commande_demande_partie() from public, anon, authenticated;
+drop trigger if exists commandes_zz_demande on public.commandes;
+create trigger commandes_zz_demande before update of tentative_le on public.commandes
+  for each row execute function public.commande_demande_partie();
+
+-- FeexPay dit « FAILED » : plus rien à attendre, les pièces repartent tout
+-- de suite. Seulement si c'est bien la DERNIÈRE demande de la commande.
+create or replace function public.liberer_commande(cible text, reference_vue text) returns boolean
+language plpgsql volatile security definer set search_path = public as $$
+declare fait int;
+begin
+  perform set_config('bizzoo.interne', 'oui', true);
+  update public.commandes set reserve_jusqua = null
+   where id = cible and etat = 'a_payer' and fournisseur_ref = reference_vue
+     and coalesce(reference_vue, '') <> '' and reserve_jusqua is not null;
+  get diagnostics fait = row_count;
+  perform set_config('bizzoo.interne', '', true);
+  return fait > 0;
+end $$;
+revoke all on function public.liberer_commande(text, text) from public, anon, authenticated;
+grant execute on function public.liberer_commande(text, text) to service_role;

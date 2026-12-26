@@ -916,14 +916,33 @@ language sql stable security definer set search_path = public as $$
    limit 1;
 $$;
 
+alter table public.commandes add column if not exists acompte int;
+alter table public.commandes add column if not exists reserve_jusqua timestamptz;
+create index if not exists commandes_reserve_idx on public.commandes (reserve_jusqua)
+  where etat = 'a_payer' and reserve_jusqua is not null;
+
+-- Les pièces d'un produit que d'AUTRES commandes sont en train de payer.
+create or replace function public.pieces_reservees(produit text, sauf text) returns int
+language sql stable security definer set search_path = public as $$
+  select coalesce(sum(l.quantite), 0)::int
+    from public.commandes c join public.commande_lignes l on l.commande_id = c.id
+   where c.etat = 'a_payer' and c.reserve_jusqua > now() and c.id <> coalesce(sauf, '')
+     and l.produit_id = produit and l.etat <> 'annulee';
+$$;
+revoke all on function public.pieces_reservees(text, text) from public, anon, authenticated;
+
+-- (3.75.0, 4.18.1) Ce qui manque à une commande pour être livrée.
+-- « reserve » : la pièce existe, mais un autre client est en train de la payer.
 create or replace function public.manquants_de_commande(cible text) returns jsonb
 language sql stable security definer set search_path = public as $$
   select coalesce(jsonb_agg(jsonb_build_object(
-           'produit_id', x.pid, 'nom', x.nom, 'demande', x.q, 'reste', x.reste) order by x.nom), '[]'::jsonb)
+           'produit_id', x.pid, 'nom', x.nom, 'demande', x.q, 'reste', greatest(0, x.reste - x.pris),
+           'reserve', not x.retire and x.q <= x.reste) order by x.nom), '[]'::jsonb)
     from (
       select l.produit_id as pid, min(coalesce(nullif(p.nom, ''), l.nom)) as nom, sum(l.quantite)::int as q,
              case when p.id is null or coalesce(p.masque, false) then 0
                   else greatest(coalesce(p.stock, 0), 0) end as reste,
+             public.pieces_reservees(l.produit_id, cible) as pris,
              (p.id is null or coalesce(p.masque, false)) as retire,
              (coalesce(p.sur_commande, false) or (p.appro_le is not null and p.appro_le >= current_date)) as sans_plafond
         from public.commande_lignes l
@@ -931,7 +950,7 @@ language sql stable security definer set search_path = public as $$
        where l.commande_id = cible and l.etat <> 'annulee'
        group by l.produit_id, p.id, p.masque, p.stock, p.sur_commande, p.appro_le
     ) x
-   where x.retire or (not x.sans_plafond and x.q > x.reste);
+   where x.retire or (not x.sans_plafond and x.q > x.reste - x.pris);
 $$;
 revoke all on function public.manquants_de_commande(text) from public, anon, authenticated;
 

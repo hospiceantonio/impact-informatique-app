@@ -128,6 +128,12 @@ function rpcFaux(nom, p) {
     c.etat = "annulee";
     return { ok: true, numero: c.numero };
   }
+  if (nom === "reserver_commande") {
+    if (monde.reserveEnPanne) throw new Error("base débordée");
+    monde.reserves = (monde.reserves || 0) + 1;
+    return monde.reserveManque || [];
+  }
+  if (nom === "liberer_commande") { monde.liberees = (monde.liberees || 0) + 1; return true; }
   throw new Error("fonction de base inattendue : " + nom);
 }
 
@@ -526,6 +532,18 @@ decor({ manquants: [] });
 await appeler(paiement, PAYER);
 egal(monde.feexAppels.length, 1, "rien ne manque : la demande part, comme avant");
 
+titre("(4.18.1) Les pièces se réservent avant de faire sonner le téléphone");
+decor(); monde.reserveManque = [{ produit_id: "p1", nom: "Ticket", demande: 1, reste: 0, reserve: true }];
+const prise = await appeler(paiement, PAYER);
+egal(prise.statut, 409, "un autre client paie la dernière : refusé");
+verifie(/en train de payer/.test(prise.donnees.erreur || "") && !/Rupture/.test(prise.donnees.erreur || ""), "et on le dit : réessayer dans dix minutes");
+egal(monde.feexAppels.length, 0, "aucun téléphone ne sonne");
+monde.reserveManque = null; monde.reserveEnPanne = true; decor(); 
+egal((await appeler(paiement, PAYER)).statut, 503, "la réserve n'a pas répondu : on n'encaisse pas à l'aveugle");
+egal(monde.feexAppels.length, 0, "là non plus, rien ne sonne");
+monde.reserveEnPanne = false; decor(); await appeler(paiement, PAYER);
+egal(monde.feexAppels.length, 1, "la réserve est prise : la demande part");
+
 /* =========================================================
    Le numéro de la commande fait office de mot de passe
    ========================================================= */
@@ -582,6 +600,7 @@ monde.reponseStatut = () => ({ corps: {
   reason: "LOW_BALANCE_OR_PAYEE_LIMIT_REACHED_OR_NOT_ALLOWED" } });
 const rate = await appeler(paiement, VERIFIER);
 verifie(rate.donnees.echoue === true, "un FAILED est annoncé au client, pas subi");
+verifie(monde.liberees >= 1, "et ses pièces réservées repartent aussitôt aux autres");
 egal(rate.donnees.etat, "a_payer", "et la commande reste à payer : il peut réessayer");
 verifie(!monde.rpcAppels.some((a) => a.nom === "marquer_payee"),
   "rien n'est encaissé, malgré le montant qui accompagne le refus");
@@ -645,11 +664,11 @@ verifie(an.donnees.attente === true && /téléphone/.test(an.donnees.erreur || "
 egal(monde.commandes.get("cmd_essai").etat, "a_payer", "la commande attend toujours");
 
 decor({ reference: "ref_feex_essai",
-        tentative_le: new Date(Date.now() - 20 * 60 * 1000).toISOString() });
+        tentative_le: new Date(Date.now() - 40 * 60 * 1000).toISOString() });
 monde.reponseStatut = () => ({ corps: { status: "PENDING" } });
 an = await appeler(paiement, ANNULER);
 egal(an.donnees.etat, "annulee",
-  "une demande restée « en attente » depuis vingt minutes a expiré : elle s'annule");
+  "une demande restée « en attente » depuis quarante minutes a expiré : elle s'annule");
 
 decor({ reference: "ref_feex_essai" });
 monde.reponseStatut = () => ({ corps: { status: "SUCCESSFUL", amount: 12000 } });

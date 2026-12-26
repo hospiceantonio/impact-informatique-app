@@ -58,6 +58,7 @@ const Catalogue = (() => {
       cle: (cle || "").trim(),
     }));
     localStorage.removeItem(CLE_CACHE);
+    oublierEtat();
   }
 
   /* ---------- Copie locale ---------- */
@@ -76,8 +77,123 @@ const Catalogue = (() => {
   function ecrireCache(d) {
     try {
       localStorage.setItem(CLE_CACHE, JSON.stringify(d));
+      return true;
     } catch (_) { /* stockage plein : on garde juste la version en mémoire */ }
+    return false;
   }
+
+  /* ---------- « Quelque chose a changé ? » (4.18.0) ----------
+
+     Le catalogue pèse un mégaoctet, et chaque téléphone ouvert le
+     reprenait en entier toutes les 45 secondes. On demande d'abord à la
+     base son ÉTAT — quelques nombres, quelques millisecondes — et on ne
+     reprend que les parties qui ont bougé ; pour les produits, seulement
+     ceux dont l'empreinte a changé.
+
+     L'état se lit TOUJOURS AVANT les données : un changement survenu entre
+     les deux sera vu au prochain passage. Dans l'autre ordre, il serait
+     perdu.
+
+     FORME : à augmenter si la façon de ranger le catalogue change (un
+     champ de plus) — les copies d'avant se reprennent alors en entier. */
+  const CLE_ETAT = "impact-catalogue-etat";
+  const FORME = 1;
+  const AGE_MAX = 12 * 3600000;      // une reprise entière deux fois par jour, par prudence
+  const PRODUITS_MAX = 60;           // au-delà, tout reprendre coûte moins cher
+  const PARTIES = ["enseigne", "boutiques", "categories", "slides", "produits", "points"];
+  let etatConnu = null;              // { forme, quand, etat, empreintes }
+
+  function oublierEtat() {
+    etatConnu = null;
+    try { localStorage.removeItem(CLE_ETAT); } catch (_) { /* privée */ }
+  }
+  function lireEtat() {
+    try {
+      const e = JSON.parse(localStorage.getItem(CLE_ETAT) || "null");
+      return e && e.forme === FORME && etatValide(e.etat) ? e : null;
+    } catch (_) { return null; }
+  }
+  function retenirEtat(e, range) {
+    etatConnu = e;
+    try {
+      if (e && range) localStorage.setItem(CLE_ETAT, JSON.stringify(e));
+      else localStorage.removeItem(CLE_ETAT);
+    } catch (_) {
+      /* Plus de place : jamais l'état d'une autre copie que celle gardée. */
+      try { localStorage.removeItem(CLE_ETAT); } catch (__) { /* privée */ }
+    }
+  }
+  const etatValide = (e) => !!e && typeof e === "object" && PARTIES.every((p) => typeof e[p] === "string");
+
+  /** L'état de la base ; « null » si elle ne connaît pas encore la question. */
+  async function demanderEtat(c, avecProduits, signal) {
+    const r = await fetch(c.url + "/rest/v1/rpc/etat_catalogue", {
+      method: "POST", headers: { "apikey": c.cle, "Content-Type": "application/json" },
+      body: JSON.stringify({ avec_produits: !!avecProduits }), signal,
+    });
+    if (r.status === 404) return null;
+    /* Une base débordée répond en erreur : lui redemander tout le
+       catalogue à ce moment-là l'achèverait. */
+    if (!r.ok) throw new Error("Catalogue indisponible (" + r.status + ")");
+    const e = await r.json().catch(() => null);
+    return etatValide(e) ? e : null;
+  }
+
+  /**
+   * Le catalogue du moment, au moindre coût. « avant » : la copie qu'on a.
+   * Rend « avant » lui-même si rien n'a changé.
+   */
+  async function synchroniser(c, avant) {
+    const controleur = new AbortController();
+    const minuterie = setTimeout(() => controleur.abort(), 15000);
+    try {
+      const connu = avant && etatConnu && Date.now() - etatConnu.quand < AGE_MAX
+        && Date.now() >= etatConnu.quand ? etatConnu : null;
+      let etat = await demanderEtat(c, !connu, controleur.signal);
+      if (!etat) { oublierEtat(); return await telechargerDepuisBase(c); }
+      let parties = null, ids = null;
+      if (connu) {
+        parties = PARTIES.filter((p) => etat[p] !== connu.etat[p]);
+        if (!parties.length) return avant;
+        /* Les lieux de retrait dépendent aussi du réglage des boutiques. */
+        if (parties.includes("boutiques") && !parties.includes("points")) parties.push("points");
+        if (parties.includes("produits")) {
+          etat = await demanderEtat(c, true, controleur.signal);
+          if (!etat) { oublierEtat(); return await telechargerDepuisBase(c); }
+          /* Une autre partie a pu bouger entre les deux questions. */
+          PARTIES.forEach((p) => { if (etat[p] !== connu.etat[p] && !parties.includes(p)) parties.push(p); });
+          const a = connu.empreintes || {}, b = etat.empreintes || {};
+          const changes = Object.keys(b).filter((id) => a[id] !== b[id]);
+          const partis = Object.keys(a).filter((id) => !(id in b));
+          if (changes.length <= PRODUITS_MAX && changes.every((id) => /^[\w-]+$/.test(id))) ids = { changes, partis };
+        }
+      }
+      const empreintes = etat.empreintes || (connu && connu.empreintes) || {};
+      const frais = await telechargerDepuisBase(c, parties ? { avant, parties, ids } : null);
+      const nombres = {};
+      PARTIES.forEach((p) => { nombres[p] = etat[p]; });
+      if (!incomplets.has(frais)) {
+        etatsRecus.set(frais, { forme: FORME, quand: connu ? connu.quand : Date.now(), etat: nombres, empreintes });
+      }
+      return frais;
+    } finally {
+      clearTimeout(minuterie);
+    }
+  }
+  const etatsRecus = new WeakMap();  // un catalogue reçu → son état
+  /* Les boutiques ou les lieux de retrait n'ont pas répondu : on affiche
+     ce qu'on a, mais on ne dit pas « à jour » — sinon le manque resterait
+     jusqu'au prochain changement. */
+  const incomplets = new WeakSet();
+
+  /** Ranger la copie, puis son état — jamais l'un sans l'autre. */
+  function garder(frais) {
+    retenirEtat(etatsRecus.get(frais) || null, ecrireCache(frais));
+  }
+
+  /** Ce dont dépendent les prix d'un compte : change quand il faut les relire. */
+  const reperePrix = () => (etatConnu
+    ? [etatConnu.etat.produits, etatConnu.etat.points, etatConnu.etat.boutiques].join("|") : "");
 
   /* ---------- Les prix du compte connecté ----------
 
@@ -198,6 +314,26 @@ const Catalogue = (() => {
     return reponse.json();
   }
 
+  /**
+   * (4.18.0) TOUTES les lignes, pas les mille premières. La base ne rend
+   * que 1 000 lignes par réponse, sans le dire : au 1 001e produit, les
+   * plus anciens avaient disparu de l'application. On demande la suite
+   * tant qu'il en vient.
+   */
+  async function toutesLesPages(lire) {
+    const PAGE = 1000;
+    const tout = await lire("");
+    if (!Array.isArray(tout) || tout.length < PAGE) return tout;
+    const vus = new Set(tout.map((l) => l.id));
+    for (let tour = 0; tour < 50; tour++) {
+      const suite = await lire("&offset=" + tout.length);
+      const neufs = (Array.isArray(suite) ? suite : []).filter((l) => !vus.has(l.id));
+      if (!neufs.length) break;
+      neufs.forEach((l) => { vus.add(l.id); tout.push(l); });
+    }
+    return tout;
+  }
+
   /* Les autres numéros et les autres adresses de la boutique. Le gérant
      en ajoute autant qu'il veut depuis l'application admin ; ici on ne
      garde que les lignes réellement utilisables. */
@@ -225,26 +361,39 @@ const Catalogue = (() => {
       .filter((a) => a.texte);
   }
 
-  async function telechargerDepuisBase(c) {
+  /** Tout le catalogue ; ou, avec « partiel », seulement ce qui a changé
+      depuis « partiel.avant » (voir « synchroniser »). */
+  async function telechargerDepuisBase(c, partiel) {
+    const voulu = (p) => !partiel || partiel.parties.includes(p);
+    const seuls = partiel && partiel.ids;
+    let manque = false;
     const controleur = new AbortController();
     const minuterie = setTimeout(() => controleur.abort(), 15000);
     try {
       const [boutiques, categories, produits, slides, lesBoutiques] = await Promise.all([
-        lireTable(c, "boutique?select=*&id=eq.1", controleur.signal),
-        lireTable(c, "categories?select=*,sous_categories(*)&order=ordre.asc", controleur.signal),
-        lireTable(c, "produits?select=*&order=modifie_le.desc", controleur.signal),
-        lireTable(c, "slides?select=*&order=ordre.asc", controleur.signal),
+        voulu("enseigne") ? lireTable(c, "boutique?select=*&id=eq.1", controleur.signal) : null,
+        voulu("categories") ? lireTable(c, "categories?select=*,sous_categories(*)&order=ordre.asc", controleur.signal) : null,
+        !voulu("produits") || (seuls && !seuls.changes.length) ? []
+          : toutesLesPages((suite) => lireTable(c, "produits?select=*&order=modifie_le.desc,id.asc" +
+              (seuls ? "&id=in.(" + seuls.changes.join(",") + ")" : "") + suite, controleur.signal)),
+        voulu("slides") ? lireTable(c, "slides?select=*&order=ordre.asc", controleur.signal) : null,
         /* Les secteurs de l'enseigne. Base pas encore mise à jour :
            l'application retombe sur la boutique unique d'avant. */
-        lireTable(c, "boutiques?select=*&order=ordre.asc", controleur.signal).catch(() => []),
+        !voulu("boutiques") ? null
+          : lireTable(c, "boutiques?select=*&order=ordre.asc", controleur.signal)
+              .catch((e) => { if (partiel) throw e; manque = true; return []; }),
       ]);
       /* (3.78.0) Les vendeurs des boutiques multivendeurs : leur position,
          leurs horaires, et les produits qui se récupèrent chez eux. Une
          base d'avant n'en sait rien : aucun. */
-      const lesPoints = await fetch(c.url + "/rest/v1/rpc/points_retrait", {
+      const lesPoints = !voulu("points") ? [] : await fetch(c.url + "/rest/v1/rpc/points_retrait", {
         method: "POST", headers: { "apikey": c.cle, "Content-Type": "application/json" }, body: "{}",
         signal: controleur.signal,
-      }).then((r) => (r.ok ? r.json() : [])).catch(() => []);
+      }).then((r) => {
+        if (r.status === 404) return [];
+        if (!r.ok) throw new Error("Catalogue indisponible (" + r.status + ")");
+        return r.json();
+      }).catch((e) => { if (partiel) throw e; manque = true; return []; });
       const b = (boutiques && boutiques[0]) || {};
       const urlImagePublique = (chemin) =>
         c.url + "/storage/v1/object/public/produits/" + chemin;
@@ -255,7 +404,7 @@ const Catalogue = (() => {
          son pictogramme — elles ne voyagent plus avec l'application. */
       const urlImageCategorie = (chemin) =>
         /^img\/categories\//.test(chemin) ? "" : urlImagePublique(chemin);
-      return {
+      const recu = {
         application: "impact-catalogue",
         version: 2,
         publieLe: b.maj_le || new Date().toISOString(),
@@ -402,6 +551,22 @@ const Catalogue = (() => {
           actif: s.actif !== false,
         })),
       };
+      if (manque) incomplets.add(recu);
+      if (!partiel) return recu;
+      /* Ce qui n'a pas bougé reste celui d'avant. */
+      const suite = Object.assign({}, partiel.avant);
+      if (voulu("enseigne")) { suite.publieLe = recu.publieLe; suite.boutique = recu.boutique; }
+      for (const p of ["boutiques", "categories", "slides", "points"]) if (voulu(p)) suite[p] = recu[p];
+      if (voulu("produits")) {
+        if (!seuls) suite.produits = recu.produits;
+        else {
+          const touches = new Set(seuls.changes.concat(seuls.partis));
+          suite.produits = (partiel.avant.produits || []).filter((p) => !touches.has(p.id))
+            .concat(recu.produits)
+            .sort((x, y) => (y.modifieLe || 0) - (x.modifieLe || 0));
+        }
+      }
+      return suite;
     } finally {
       clearTimeout(minuterie);
     }
@@ -455,19 +620,25 @@ const Catalogue = (() => {
     const enCache = c ? lireCache() : null;
     if (enCache) {
       brutes = enCache;
+      etatConnu = lireEtat();
       appliquerPrix();
       source = "cache";
     }
 
     try {
-      const frais = c ? await telechargerDepuisBase(c) : await telechargerDemo();
+      const frais = c ? await synchroniser(c, enCache) : await telechargerDemo();
+      if (enCache && frais === enCache) {
+        source = "reseau";
+        signalerAndroid();
+        return !!donnees;
+      }
       const changement = brutes && JSON.stringify(frais) !== JSON.stringify(brutes);
       const avant = donnees ? idsVisibles() : null;
       brutes = frais;
       appliquerPrix();
       source = c ? "reseau" : "demo";
       /* On garde les prix de la vitrine, jamais ceux du compte. */
-      if (c) ecrireCache(frais);
+      if (c) garder(frais);
       signalerAndroid();
       if (changement && enCache) maj(nouveauxDepuis(avant));
     } catch (_) {
@@ -490,7 +661,9 @@ const Catalogue = (() => {
     if (!c) return false;
     let frais;
     try {
-      frais = await telechargerDepuisBase(c);
+      const avant = source === "demo" ? null : brutes;
+      frais = await synchroniser(c, avant);
+      if (avant && frais === avant) { source = "reseau"; return false; }
     } catch (_) {
       return false; // hors connexion : on garde l'affichage actuel
     }
@@ -499,7 +672,7 @@ const Catalogue = (() => {
     brutes = frais;
     appliquerPrix();
     source = "reseau";
-    ecrireCache(frais);
+    garder(frais);
     signalerAndroid();
     if (change && !(options && options.silencieux)) maj(nouveauxDepuis(avant));
     return change;
@@ -1248,6 +1421,6 @@ const Catalogue = (() => {
     boutiqueDuProduit, deviseDe, ouverteMaintenant, prochaineOuverture, horairesLisibles,
     pointDe, vendeurOuvert, fermeture, commandable, motFermeture, signatureOuvertures, ouvertsDabord,
     urlImage, imagePrincipale, statut, STATUTS, enAppro, joursAppro,
-    signature, signalerAndroid,
+    signature, signalerAndroid, reperePrix,
   };
 })();

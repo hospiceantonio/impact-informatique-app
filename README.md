@@ -8582,6 +8582,7 @@ téléphones. Tant que le zip n'est pas déposé, rien ne change pour eux.
 - `android/liste-ecrans.js` écrit `maj.txt` : dans les assets
   (`preparer-assets.js`) et dans le site (`tools/assembler-site.sh`).
 - Banc : `tools/eprouver-ecrans.sh` (faux site sur l'ordinateur).
+- (Depuis la 4.11.0, `coquille-min.txt` vaut 144 : la 4.10.0 ne reçoit plus rien.)
 - Les applications 4.9.0 et plus anciennes n'ont pas ce mécanisme : il
   leur faut installer la 4.10.0 une fois.
 - **L'iPhone aussi** : `ios/Sources/Ecrans.swift` est le jumeau
@@ -8912,3 +8913,25 @@ Essai : `tools/banc-messages-inscription.mjs`.
 - **Cherché, mais introuvable** (`recherches_vides`) : des mots comptés par jour, pour tous les visiteurs. Ni numéro ni adresse e-mail. Un an.
 
 À appliquer : le SQL (après `relances-visiteurs.sql`), puis `prevenir-visiteurs` (`--no-verify-jwt`).
+
+## Le catalogue ne se reprend que s'il a changé (4.18.0)
+
+Le 26 décembre 2026, la base a saturé : 338 000 demandes en une heure. Trois causes, trois réponses.
+
+- **Un droit vérifié ligne par ligne.** Dans une règle RLS, `est_super()` s'exécute pour chaque ligne lue ; `(select est_super())`, une fois par lecture. Lire sa fiche prenait dix secondes avec 1 700 clients. Toute nouvelle règle s'écrit avec `(select …)`. L'essai « lectures-rapides » compare, compte par compte, ce que chacun voyait avant et après.
+- **Le catalogue entier toutes les 45 secondes.** Le téléphone appelle d'abord `etat_catalogue()` (quelques millisecondes) et ne reprend que les parties changées ; pour les produits, seulement ceux dont l'empreinte a bougé. L'état se lit toujours avant les données. Une base qui répond en erreur ne reçoit pas de reprise entière ; une base d'avant (404) est lue comme avant. Si la forme du catalogue gardé change, augmenter `FORME` dans `catalogue.js`.
+- **Une quarantaine de fichiers à l'ouverture.** `tools/regrouper-ecrans.mjs` les met bout à bout dans le site assemblé, jamais dans le dépôt.
+
+**Mille lignes par réponse** : la base n'en rend pas plus, sans le dire. Au-delà de 1 000 produits, les plus anciens disparaissaient des écrans. Toute liste qui peut dépasser mille se lit par pages (`toutesLesPages`).
+
+Banc : `tools/banc-catalogue-leger.mjs`. Base : `supabase/catalogue-leger.sql`, à passer **avant** de déposer le site.
+
+## Une commande réserve ses pièces, le temps de payer (4.18.1)
+
+Le 26 décembre 2026, 3 tickets en stock, plus de 140 payés : le stock ne baissait qu'au paiement confirmé, et 285 commandes sont passées en une minute. Désormais une commande à payer garde ses pièces **dix minutes** (`commandes.reserve_jusqua`), et l'Edge Function `feexpay` reprend cette réserve juste avant de faire sonner le téléphone (`reserver_commande`). Un verrou par produit fait passer les commandes simultanées l'une après l'autre. « Sur commande » et approvisionnement n'ont pas de plafond, comme avant.
+
+**(4.18.2)** Une fois la demande partie sur le téléphone, la réserve dure **trente minutes** (versement le plus lent constaté : vingt et une) ; un échec confirmé par FeexPay la rend aussitôt (`liberer_commande`).
+
+Reste un cas rare : un versement confirmé après l'échéance de sa réserve. L'argent est pris, la commande est payée, et la boutique reçoit « Stock insuffisant », comme avant.
+
+À appliquer dans l'ordre : `supabase/reserve-stock.sql`, **puis** les fonctions `feexpay` et `feexpay-webhook`. Rien à déposer sur le site.
