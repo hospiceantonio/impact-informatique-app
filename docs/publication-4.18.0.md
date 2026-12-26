@@ -1,4 +1,4 @@
-# Publier BIZZOO 4.17.0 sur Google Play (et l'App Store)
+# Publier BIZZOO 4.18.0 sur Google Play (et l'App Store)
 
 Pour la personne qui a publié les applications sur le compte **WINNER MARKET LIFE**.
 
@@ -9,10 +9,10 @@ Les applications installées depuis Google Play sont plus anciennes que la 4.11.
 | | BIZZOO | BIZZOO Admin |
 |---|---|---|
 | Package | `com.impactinformatique.client` | `com.impactinformatique.admin` |
-| Version | 4.17.0 | 4.17.0 |
-| versionCode | 152 | 152 |
+| Version | 4.18.0 | 4.18.0 |
+| versionCode | 153 | 153 |
 
-Le `versionCode` 152 doit être plus grand que celui déjà publié : à vérifier dans la Play Console.
+Le `versionCode` 153 doit être plus grand que celui déjà publié : à vérifier dans la Play Console.
 
 ## 1. Construire
 
@@ -37,7 +37,7 @@ Pour chaque application, dans la Play Console : **Production → Créer une vers
 
 BIZZOO :
 
-> Livraison de colis d'un quartier à un autre, alerte de retour en stock, notifications au choix, et corrections.
+> Ouverture plus rapide, livraison de colis d’un quartier à un autre, alerte de retour en stock, notifications au choix, et corrections.
 
 BIZZOO Admin :
 
@@ -59,7 +59,7 @@ BIZZOO Admin :
 
 ## 5. iPhone
 
-L'application de l'App Store suit le même principe et demande elle aussi une nouvelle version, construite sur un Mac : `python3 tools/preparer-ios.py`, puis archive des deux applications dans Xcode. Version 4.17.0, build 152. Identifiants : BIZZOO `6817267737`, BIZZOO Admin `6817268373`.
+L'application de l'App Store suit le même principe et demande elle aussi une nouvelle version, construite sur un Mac : `python3 tools/preparer-ios.py`, puis archive des deux applications dans Xcode. Version 4.18.0, build 153. Identifiants : BIZZOO `6817267737`, BIZZOO Admin `6817268373`.
 
 ## Ce qui n'a pas été essayé
 
