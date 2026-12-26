@@ -8925,3 +8925,11 @@ Le 26 décembre 2026, la base a saturé : 338 000 demandes en une heure. Trois c
 **Mille lignes par réponse** : la base n'en rend pas plus, sans le dire. Au-delà de 1 000 produits, les plus anciens disparaissaient des écrans. Toute liste qui peut dépasser mille se lit par pages (`toutesLesPages`).
 
 Banc : `tools/banc-catalogue-leger.mjs`. Base : `supabase/catalogue-leger.sql`, à passer **avant** de déposer le site.
+
+## Une commande réserve ses pièces, le temps de payer (4.18.1)
+
+Le 26 décembre 2026, 3 tickets en stock, plus de 140 payés : le stock ne baissait qu'au paiement confirmé, et 285 commandes sont passées en une minute. Désormais une commande à payer garde ses pièces **dix minutes** (`commandes.reserve_jusqua`), et l'Edge Function `feexpay` reprend cette réserve juste avant de faire sonner le téléphone (`reserver_commande`). Un verrou par produit fait passer les commandes simultanées l'une après l'autre. « Sur commande » et approvisionnement n'ont pas de plafond, comme avant.
+
+Reste un cas rare : un versement confirmé après l'échéance de sa réserve. L'argent est pris, la commande est payée, et la boutique reçoit « Stock insuffisant », comme avant.
+
+À appliquer dans l'ordre : `supabase/reserve-stock.sql`, **puis** la fonction `feexpay`. Rien à déposer sur le site.

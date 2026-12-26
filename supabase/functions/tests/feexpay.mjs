@@ -128,6 +128,11 @@ function rpcFaux(nom, p) {
     c.etat = "annulee";
     return { ok: true, numero: c.numero };
   }
+  if (nom === "reserver_commande") {
+    if (monde.reserveEnPanne) throw new Error("base débordée");
+    monde.reserves = (monde.reserves || 0) + 1;
+    return monde.reserveManque || [];
+  }
   throw new Error("fonction de base inattendue : " + nom);
 }
 
@@ -525,6 +530,18 @@ egal(monde.feexAppels.length, 0, "FeexPay n'est pas appelé : aucun téléphone 
 decor({ manquants: [] });
 await appeler(paiement, PAYER);
 egal(monde.feexAppels.length, 1, "rien ne manque : la demande part, comme avant");
+
+titre("(4.18.1) Les pièces se réservent avant de faire sonner le téléphone");
+decor(); monde.reserveManque = [{ produit_id: "p1", nom: "Ticket", demande: 1, reste: 0, reserve: true }];
+const prise = await appeler(paiement, PAYER);
+egal(prise.statut, 409, "un autre client paie la dernière : refusé");
+verifie(/en train de payer/.test(prise.donnees.erreur || "") && !/Rupture/.test(prise.donnees.erreur || ""), "et on le dit : réessayer dans dix minutes");
+egal(monde.feexAppels.length, 0, "aucun téléphone ne sonne");
+monde.reserveManque = null; monde.reserveEnPanne = true; decor(); 
+egal((await appeler(paiement, PAYER)).statut, 503, "la réserve n'a pas répondu : on n'encaisse pas à l'aveugle");
+egal(monde.feexAppels.length, 0, "là non plus, rien ne sonne");
+monde.reserveEnPanne = false; decor(); await appeler(paiement, PAYER);
+egal(monde.feexAppels.length, 1, "la réserve est prise : la demande part");
 
 /* =========================================================
    Le numéro de la commande fait office de mot de passe

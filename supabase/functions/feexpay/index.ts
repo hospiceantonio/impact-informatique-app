@@ -724,8 +724,26 @@ Deno.serve(sousOrigine(async (requete: Request): Promise<Response> => {
     /* (3.75.0) UN PRODUIT EST PARTI EN RUPTURE depuis la commande : on ne
        fait pas payer ce qu'on ne pourra pas livrer, et on dit pourquoi —
        sinon le client reste devant un bouton qui ne mène nulle part. */
-    const manquants = Array.isArray(commande["manquants"])
-      ? (commande["manquants"] as { nom?: string }[]) : [];
+    let manquants = Array.isArray(commande["manquants"])
+      ? (commande["manquants"] as { nom?: string; reserve?: boolean }[]) : [];
+    /* (4.18.1) ON RÉSERVE LES PIÈCES AVANT DE FAIRE SONNER LE TÉLÉPHONE :
+       sans cela, cent clients paient en même temps la dernière. */
+    if (!manquants.length) {
+      try {
+        const reste = await rpc("reserver_commande", { cible: commande["id"] });
+        if (Array.isArray(reste)) manquants = reste;
+      } catch (_) {
+        return repondre({ erreur: "BIZZOO est très demandé en ce moment. Réessayez dans un instant : rien n'a été débité." }, 503);
+      }
+    }
+    if (manquants.length && manquants.every((m) => m.reserve === true)) {
+      return repondre({
+        erreur: "D'autres clients sont en train de payer les dernières pièces de " +
+          manquants.map((m) => "« " + (m.nom || "un produit") + " »").join(", ") +
+          ". Réessayez dans 10 minutes : rien n'a été débité.",
+        rupture: true, manquants,
+      }, 409);
+    }
     if (manquants.length) {
       const noms = manquants.map((m) => "« " + (m.nom || "un produit") + " »").join(", ");
       return repondre({

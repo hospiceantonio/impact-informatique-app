@@ -127,6 +127,10 @@ select essai.egal(essai.stock('prod_sv_a'), 5, 'et commander ne décompte rien :
 
 -- ---------------------------------------------------------
 select essai.titre('2. Le paiement décompte, une seule fois');
+-- (4.18.1) Les commandes de tout à l'heure ont lâché leur réserve.
+begin; select set_config('bizzoo.interne', 'oui', true) as oui \gset
+update public.commandes set reserve_jusqua = null where reserve_jusqua is not null;
+commit;
 
 select essai.commander('[{"produit_id":"prod_sv_a","quantite":2},
                          {"produit_id":"prod_sv_b","quantite":1}]') as v1 \gset
@@ -173,9 +177,12 @@ select essai.egal(essai.stock('prod_sv_a'), 2, 'et la souris est décomptée par
 -- ---------------------------------------------------------
 select essai.titre('3. Une survente ne bloque pas le paiement');
 
--- Deux clients commandent les deux derniers claviers : la commande ne
--- réserve rien, et les deux passent.
+-- Depuis la 4.18.1 une commande réserve dix minutes. Reste le versement
+-- arrivé trop tard : la réserve est échue, un autre a pris les pièces.
 select essai.commander('[{"produit_id":"prod_sv_c","quantite":2}]') as v3 \gset
+begin; select set_config('bizzoo.interne', 'oui', true) as oui \gset
+update public.commandes set reserve_jusqua = now() - interval '1 second' where id = :'v3';
+commit;
 select essai.commander('[{"produit_id":"prod_sv_c","quantite":2}]') as v4 \gset
 select essai.payer(:'v3', 'TRX-SV-3') is not null as p3 \gset
 select essai.egal(essai.stock('prod_sv_c'), 0, 'le premier paie : plus un clavier');
