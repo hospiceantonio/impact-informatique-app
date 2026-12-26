@@ -8913,3 +8913,15 @@ Essai : `tools/banc-messages-inscription.mjs`.
 - **Cherché, mais introuvable** (`recherches_vides`) : des mots comptés par jour, pour tous les visiteurs. Ni numéro ni adresse e-mail. Un an.
 
 À appliquer : le SQL (après `relances-visiteurs.sql`), puis `prevenir-visiteurs` (`--no-verify-jwt`).
+
+## Le catalogue ne se reprend que s'il a changé (4.18.0)
+
+Le 26 décembre 2026, la base a saturé : 338 000 demandes en une heure. Trois causes, trois réponses.
+
+- **Un droit vérifié ligne par ligne.** Dans une règle RLS, `est_super()` s'exécute pour chaque ligne lue ; `(select est_super())`, une fois par lecture. Lire sa fiche prenait dix secondes avec 1 700 clients. Toute nouvelle règle s'écrit avec `(select …)`. L'essai « lectures-rapides » compare, compte par compte, ce que chacun voyait avant et après.
+- **Le catalogue entier toutes les 45 secondes.** Le téléphone appelle d'abord `etat_catalogue()` (quelques millisecondes) et ne reprend que les parties changées ; pour les produits, seulement ceux dont l'empreinte a bougé. L'état se lit toujours avant les données. Une base qui répond en erreur ne reçoit pas de reprise entière ; une base d'avant (404) est lue comme avant. Si la forme du catalogue gardé change, augmenter `FORME` dans `catalogue.js`.
+- **Une quarantaine de fichiers à l'ouverture.** `tools/regrouper-ecrans.mjs` les met bout à bout dans le site assemblé, jamais dans le dépôt.
+
+**Mille lignes par réponse** : la base n'en rend pas plus, sans le dire. Au-delà de 1 000 produits, les plus anciens disparaissaient des écrans. Toute liste qui peut dépasser mille se lit par pages (`toutesLesPages`).
+
+Banc : `tools/banc-catalogue-leger.mjs`. Base : `supabase/catalogue-leger.sql`, à passer **avant** de déposer le site.

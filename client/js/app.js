@@ -654,7 +654,11 @@ const App = { evenementInstallation: null };
           .then((liste) => liste.forEach((sw) => sw.unregister()))
           .catch(() => { /* rien à retirer */ });
       } else {
-        navigator.serviceWorker.register("sw.js").catch(() => { /* hors ligne au premier chargement */ });
+        /* (4.18.0) Après l'affichage : il range toute l'application pour le
+           hors connexion, et ce téléchargement-là ne doit pas passer
+           devant les photos de la première visite. */
+        setTimeout(() => navigator.serviceWorker.register("sw.js")
+          .catch(() => { /* hors ligne au premier chargement */ }), 5000);
       }
     }
   }

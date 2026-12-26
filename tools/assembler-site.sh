@@ -45,6 +45,11 @@ mkdir -p "$SORTIE"
 for f in "${FICHIERS[@]}"; do cp "$f" "$SORTIE/"; done
 for d in "${DOSSIERS[@]}"; do cp -R "$d" "$SORTIE/"; done
 
+# (4.18.0) UN SEUL FICHIER DE PROGRAMME pour l'application des clients : à
+# la première visite, en 3G, une quarantaine de petits fichiers se
+# demandaient les uns après les autres avant le premier produit.
+node tools/regrouper-ecrans.mjs "$SORTIE/client"
+
 # (4.10.0) LA LISTE DES ÉCRANS, pour les applications Android déjà
 # installées : elles y lisent s'il existe plus récent que ce qu'elles
 # ont, et ne téléchargent que la différence (android/liste-ecrans.js).

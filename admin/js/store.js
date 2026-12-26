@@ -3555,6 +3555,21 @@ const Store = (() => {
    * Sur une base pas encore mise à jour, elle n'existe pas — on la
    * laisse alors de côté plutôt que de bloquer tout le catalogue.
    */
+  /* (4.18.0) La base ne rend que 1 000 lignes par réponse, sans le dire :
+     on demande la suite tant qu'il en vient. */
+  async function toutesLesPages(lire, cle) {
+    const tout = await lire("");
+    if (!Array.isArray(tout) || tout.length < 1000) return tout;
+    const vus = new Set(tout.map((l) => l[cle]));
+    for (let tour = 0; tour < 50; tour++) {
+      const suite = await lire("&offset=" + tout.length);
+      const neufs = (Array.isArray(suite) ? suite : []).filter((l) => !vus.has(l[cle]));
+      if (!neufs.length) break;
+      neufs.forEach((l) => { vus.add(l[cle]); tout.push(l); });
+    }
+    return tout;
+  }
+
   async function lignesProduits(suite, toutesBoutiques) {
     /* Le slider de l'enseigne peut renvoyer vers n'importe quel produit :
        il ne dépend d'aucune boutique. */
@@ -3562,18 +3577,19 @@ const Store = (() => {
     const fin = morceaux.length ? "&" + morceaux.join("&") : "";
     if (prixAchatEnBase) {
       try {
-        return await Supabase.requete("GET", "produits?select=*,produits_prive(*)" + fin,
-          undefined, { avecSession: true });
+        return await toutesLesPages((page) => Supabase.requete("GET", "produits?select=*,produits_prive(*)" + fin + page,
+          undefined, { avecSession: true }), "id");
       } catch (err) {
         if (!/produits_prive|relationship/i.test(err.message || "")) throw err;
         prixAchatEnBase = false;
       }
     }
-    return Supabase.requete("GET", "produits?select=*" + fin, undefined, { avecSession: true });
+    return toutesLesPages((page) => Supabase.requete("GET", "produits?select=*" + fin + page,
+      undefined, { avecSession: true }), "id");
   }
 
   async function listerProduits(options) {
-    const lignes = await lignesProduits("order=modifie_le.desc",
+    const lignes = await lignesProduits("order=modifie_le.desc,id.asc",
       options && options.toutesBoutiques);
     return (lignes || []).map(produitDepuisLigne);
   }
@@ -3652,7 +3668,8 @@ const Store = (() => {
    * numéro, sinon une commande WhatsApp devient ambiguë.
    */
   async function prochaineReference() {
-    const lignes = await Supabase.requete("GET", "produits?select=reference");
+    const lignes = await toutesLesPages((page) =>
+      Supabase.requete("GET", "produits?select=id,reference&order=id.asc" + page), "id");
     let max = 0;
     for (const l of lignes || []) {
       const m = /^IMP-(\d+)$/i.exec(String(l.reference || "").trim());

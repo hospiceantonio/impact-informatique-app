@@ -1725,7 +1725,19 @@ const Compte = (() => {
     if (typeof Catalogue === "undefined") return false;
     if (!session) return Catalogue.definirPrixCompte(null);
     try {
-      const prix = await rest("POST", "rpc/mes_prix", {});
+      let prix = await rest("POST", "rpc/mes_prix", {});
+      /* (4.18.0) La base ne rend que 1 000 lignes à la fois : au-delà, on
+         les redemande par pages, dans un ordre fixe. */
+      if (Array.isArray(prix) && prix.length >= 1000) {
+        const tout = [];
+        for (let tour = 0; tour < 50; tour++) {
+          const page = await rest("POST", "rpc/mes_prix?order=produit_id.asc&limit=1000&offset=" + tout.length, {});
+          if (!Array.isArray(page) || !page.length) break;
+          tout.push(...page);
+          if (page.length < 1000) break;
+        }
+        prix = tout;
+      }
       return Catalogue.definirPrixCompte(Array.isArray(prix) ? prix : null);
     } catch (_) {
       /* Base injoignable ou fonction pas encore installée : on garde ce

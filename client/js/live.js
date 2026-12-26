@@ -31,6 +31,8 @@ const Live = (() => {
   let refMessage = 0;
   let actif = false;
   let enCoursDeVerification = false;
+  const PRIX_AU_PLUS = 5 * 60000;    // les prix du compte, même sans changement vu
+  let prixRepere = null, prixCompte = "", prixQuand = 0;
 
   /* ---------- Vérification (partagée par les trois filets) ---------- */
 
@@ -47,11 +49,19 @@ const Live = (() => {
          pas. La seule réponse sûre est de la redemander à la base, qui
          la calcule avec les valeurs du moment.
      
-         C'est une petite requête, et elle ne part que pour un compte
-         connecté. Elle rend au passage un service : un revendeur qui
-         vient d'être validé voit ses prix arriver sans se reconnecter. */
+         (4.18.0) Le repère du catalogue compte ces tables-là aussi : on
+         ne redemande que s'il a bougé — et toutes les cinq minutes, pour
+         le revendeur qui vient d'être validé. Une base d'avant n'a pas de
+         repère : on redemande à chaque fois. */
       if (typeof Compte !== "undefined" && Compte.connecte()) {
-        try { await Compte.chargerPrix(); } catch (_) { /* on garde l'affichage */ }
+        const repere = Catalogue.reperePrix ? Catalogue.reperePrix() : "";
+        const qui = Compte.identifiant() || "";
+        if (!repere || repere !== prixRepere || qui !== prixCompte || Date.now() - prixQuand > PRIX_AU_PLUS) {
+          try {
+            await Compte.chargerPrix();
+            prixRepere = repere; prixCompte = qui; prixQuand = Date.now();
+          } catch (_) { /* on garde l'affichage */ }
+        }
       }
       return change;
     } finally {
@@ -107,7 +117,9 @@ const Live = (() => {
     socket.onmessage = (message) => {
       let donnees;
       try { donnees = JSON.parse(message.data); } catch (_) { return; }
-      if (donnees && donnees.event === "postgres_changes") verifierBientot();
+      /* (4.18.0) Un peu de hasard : tous les téléphones ouverts reçoivent
+         ce signal à la même seconde. */
+      if (donnees && donnees.event === "postgres_changes") verifierBientot(500 + Math.random() * 2000);
     };
 
     socket.onclose = () => {
