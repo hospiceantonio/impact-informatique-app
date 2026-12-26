@@ -8582,6 +8582,7 @@ téléphones. Tant que le zip n'est pas déposé, rien ne change pour eux.
 - `android/liste-ecrans.js` écrit `maj.txt` : dans les assets
   (`preparer-assets.js`) et dans le site (`tools/assembler-site.sh`).
 - Banc : `tools/eprouver-ecrans.sh` (faux site sur l'ordinateur).
+- (Depuis la 4.11.0, `coquille-min.txt` vaut 144 : la 4.10.0 ne reçoit plus rien.)
 - Les applications 4.9.0 et plus anciennes n'ont pas ce mécanisme : il
   leur faut installer la 4.10.0 une fois.
 - **L'iPhone aussi** : `ios/Sources/Ecrans.swift` est le jumeau
