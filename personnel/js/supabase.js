@@ -295,7 +295,7 @@ const Supabase = (() => {
      La fonction Edge « rh-reversement » détient seule le jeton FeexPay ;
      l'envoi n'y passe qu'avec la session du gestionnaire, que la base
      vérifie. */
-  async function reverser(action, corps) {
+  async function reverser(action, corps, fonction = "rh-reversement") {
     const c = config();
     const s = await assurerSession();
     if (!s) {
@@ -305,14 +305,14 @@ const Supabase = (() => {
     }
     let reponse;
     try {
-      reponse = await fetch(c.url + "/functions/v1/rh-reversement", {
+      reponse = await fetch(c.url + "/functions/v1/" + fonction, {
         method: "POST",
         headers: { "apikey": c.cle, "Authorization": "Bearer " + s.access_token, "Content-Type": "application/json" },
         body: JSON.stringify({ action, ...(corps || {}) }),
       });
     } catch (_) {
       /* La demande est peut-être partie : on ne conclut rien, la base dira. */
-      throw new Error("Serveur injoignable. Rechargez la page pour voir où en est le retrait avant de réessayer.");
+      throw new Error("Serveur injoignable. Rechargez la page pour voir où en est l'envoi avant de réessayer.");
     }
     const d = await reponse.json().catch(() => null);
     if (!d) throw new Error("Le reversement n'a pas répondu (" + reponse.status + "). Est-il déployé ?");

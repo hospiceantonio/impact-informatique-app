@@ -8935,3 +8935,14 @@ Le 26 décembre 2026, 3 tickets en stock, plus de 140 payés : le stock ne baiss
 Reste un cas rare : un versement confirmé après l'échéance de sa réserve. L'argent est pris, la commande est payée, et la boutique reçoit « Stock insuffisant », comme avant.
 
 À appliquer dans l'ordre : `supabase/reserve-stock.sql`, **puis** les fonctions `feexpay` et `feexpay-webhook`. Rien à déposer sur le site.
+
+## Rembourser plusieurs clients d'un coup (4.18.3)
+
+`supabase/remboursements-groupes.sql`, `supabase/functions/rembourser-lot`, `personnel/js/vues/argent.js`.
+
+- **BIZZOO Personnel → Contrôles → Remboursements**, au superadministrateur seul. Un lot se crée en base (`remb_lot_creer`, service seulement) : la commande, le réseau et le numéro **qui a payé**. Le montant est toujours ce qui a été versé.
+- **Un essai d'abord** : tant que FeexPay n'a pas confirmé un premier remboursement du lot, la base refuse les suivants.
+- **Jamais deux fois** : une commande n'entre que dans un lot, et ne part pas si un remboursement est déjà noté. L'écran envoie un client à la fois, et s'arrête sur un envoi incertain ou trois refus d'affilée.
+- **Remboursée, la commande est annulée** et le client prévenu ; les pièces vendues en trop ne reviennent pas en stock.
+
+Bancs : `tools/eprouver-remboursement.sh`, `tools/banc-remboursement-groupe.mjs`. À appliquer : le SQL, puis la fonction (`--no-verify-jwt`), puis le site.

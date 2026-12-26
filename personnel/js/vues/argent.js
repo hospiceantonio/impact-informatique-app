@@ -191,6 +191,138 @@ const VueArgent = (() => {
       demandes, comptes);
   }
 
+  /* ---------- Le remboursement groupé (4.18.3) ----------
+     Un lot préparé d'avance : cent clients à rendre d'un coup. L'envoi va
+     à un client à la fois, par la fonction « rembourser-lot » ; la base
+     tient les règles (un seul essai d'abord, jamais deux fois). Fermer la
+     page arrête la suite : rien ne se perd, on reprend où l'on était. */
+  const ENVOIS = {
+    a_envoyer: ["À envoyer", "orange"], envoi: ["Envoi…", "bleu"], envoye: ["Envoyé, à confirmer", "bleu"],
+    incertain: ["Incertain", "rouge"], paye: ["Remboursé", "vert"], echoue: ["Refusé", "rouge"], exclu: ["Mis de côté", ""],
+  };
+  let envoiEnCours = false, arreter = false;
+
+  async function lots(place) {
+    if (!App.estSuper() || !place.isConnected) return;
+    // Une base d'avant la 4.18.3 n'a pas de lots : l'écran reste comme avant.
+    const liste = await Supabase.rpc("remb_lots_liste").catch(() => []);
+    if (!place.isConnected) return;
+    UI.vider(place, (liste || []).map((lot) => carteLot(lot, place)));
+  }
+
+  function carteLot(lot, place) {
+    const de = (...s) => lot.lignes.filter((l) => s.includes(l.statut));
+    const somme = (l) => l.reduce((t, x) => t + Number(x.montant), 0);
+    const restants = de("a_envoyer"), attente = de("envoi", "envoye"), douteux = de("incertain");
+    const actifs = lot.lignes.filter((l) => l.statut !== "exclu");
+    const essaiFait = lot.lignes.some((l) => l.statut === "paye" && l.message !== "Noté à la main");
+    const etat = h("p", { class: "petit gras", role: "status" });
+    const relire = () => lots(place);
+
+    const envoyer = (l) => Supabase.reverser("envoyer", { envoi: l.id }, "rembourser-lot");
+
+    const unSeul = async (l, bouton, titre) => {
+      if (envoiEnCours) return;
+      if (!(await UI.confirmer(UI.fcfa(l.montant) + " partent maintenant vers " + l.telephone + " (" + l.reseau.toUpperCase() + "), pour " +
+        (l.client || "le client") + ", commande " + l.numero + ". Un envoi ne se rappelle pas.", { titre, valider: "Envoyer " + UI.fcfa(l.montant) }))) return;
+      try {
+        const r = await UI.agir(bouton, () => envoyer(l));
+        if (r.statut === "paye") UI.succes("Remboursé.");
+        else if (r.statut === "envoye") UI.succes("Envoyé : FeexPay n'a pas encore confirmé.");
+        else UI.echec(new Error(r.message));
+      } catch (_) { /* déjà dit */ }
+      relire();
+    };
+
+    const tous = async () => {
+      if (envoiEnCours) return;
+      if (!(await UI.confirmer("Vous allez rembourser " + restants.length + " clients, pour " + UI.fcfa(somme(restants)) +
+        " au total, hors frais de FeexPay. Gardez cette page ouverte jusqu'à la fin. Un envoi ne se rappelle pas.",
+        { titre: "Rembourser tout le monde", valider: "Envoyer " + UI.fcfa(somme(restants)) }))) return;
+      envoiEnCours = true; arreter = false;
+      place.querySelectorAll("button").forEach((b) => { b.disabled = b.dataset.arret !== "1"; });
+      stop.hidden = false;
+      let faits = 0, refusSuite = 0, pourquoi = "";
+      for (const l of restants) {
+        if (arreter) { pourquoi = "Arrêté à votre demande."; break; }
+        etat.textContent = "Envoi " + (faits + 1) + " sur " + restants.length + " — " + l.numero + "…";
+        try {
+          const r = await envoyer(l);
+          if (r.statut === "incertain") { pourquoi = l.numero + " : " + r.message; break; }
+          refusSuite = r.statut === "echoue" ? refusSuite + 1 : 0;
+          // Trois refus d'affilée : ce n'est plus le client, c'est le compte.
+          if (refusSuite === 3) { pourquoi = "Trois refus d'affilée, j'arrête. " + (r.message || "Regardez votre solde chez FeexPay."); break; }
+        } catch (err) { pourquoi = l.numero + " : " + err.message; break; }
+        faits++;
+      }
+      envoiEnCours = false;
+      if (pourquoi) UI.echec(new Error(pourquoi)); else UI.succes("Tous les envois sont partis.");
+      relire();
+    };
+    const stop = h("button", { class: "btn btn-second", "data-arret": "1", hidden: true, onclick: (ev) => {
+      arreter = true; ev.currentTarget.disabled = true; } }, "Arrêter après celui-ci");
+
+    const trancher = async (l, rendu, bouton) => {
+      const r = await UI.formulaire({
+        titre: (rendu ? "Déjà remboursé — " : "Rien n'est parti — ") + l.numero,
+        texte: rendu ? "Seulement si " + UI.fcfa(l.montant) + " ont vraiment été rendus au client. La commande sera annulée et rien ne partira."
+          : "Seulement si vous avez vérifié chez FeexPay que cet envoi n'existe pas ou a échoué. Vous pourrez alors le renvoyer.",
+        champs: [{ nom: "constat", libelle: rendu ? "Référence de la transaction" : "Ce que vous avez constaté chez FeexPay", requis: true }],
+        valider: "Enregistrer", danger: !rendu,
+        verifier: (v) => v.constat.trim().length < 4 ? "Quatre caractères au moins." : null,
+      });
+      if (!r) return;
+      await UI.agir(bouton, () => Supabase.rpc("remb_trancher", { envoi: l.id, rendu, constat: r.constat }), "Noté.").catch(() => {});
+      relire();
+    };
+    const exclure = async (l, oui, bouton) => {
+      await UI.agir(bouton, () => Supabase.rpc("remb_exclure", { envoi: l.id, oui })).catch(() => {});
+      relire();
+    };
+    const petit = (libelle, action) => h("button", { class: "btn btn-second btn-petit", onclick: (ev) => action(ev.currentTarget) }, libelle);
+
+    const ordre = ["incertain", "echoue", "envoi", "envoye", "a_envoyer", "exclu", "paye"];
+    const lignes = [...lot.lignes].sort((a, b) => ordre.indexOf(a.statut) - ordre.indexOf(b.statut));
+    const premier = restants.length ? restants.reduce((m, l) => Number(l.montant) < Number(m.montant) ? l : m) : null;
+    const principal = !premier ? null : essaiFait
+      ? h("button", { class: "btn btn-vert", "data-lot": "tous", onclick: tous }, "Rembourser les " + restants.length + " clients (" + UI.fcfa(somme(restants)) + ")")
+      : attente.length || douteux.length
+        ? h("p", { class: "petit" }, "L'essai attend la confirmation de FeexPay. Les autres envois s'ouvriront ensuite.")
+        : h("button", { class: "btn btn-vert", "data-lot": "essai", onclick: (ev) => unSeul(premier, ev.currentTarget, "Remboursement d'essai") },
+          "1. Faire un essai avec un seul client (" + UI.fcfa(premier.montant) + ")");
+
+    return h("div", { class: "carte", "data-remboursement": "1", style: { marginBottom: "14px" } },
+      h("h2", {}, "Remboursement groupé — " + lot.nom),
+      h("div", { class: "tuiles compactes" },
+        tuile(nb(de("paye").length) + " / " + nb(actifs.length), "clients remboursés"),
+        tuile(UI.fcfa(somme(de("paye"))), "rendus"),
+        tuile(UI.fcfa(somme(actifs) - somme(de("paye"))), "restent à rendre", restants.length > 0),
+        attente.length ? tuile(nb(attente.length), "à confirmer par FeexPay") : null,
+        douteux.length ? tuile(nb(douteux.length), "incertains : à vérifier", true) : null),
+      h("div", { class: "actions", style: { marginTop: "10px", marginBottom: "10px" } }, principal, stop,
+        attente.length || douteux.length ? petit("Vérifier chez FeexPay", async (b) => {
+          await UI.agir(b, () => Supabase.reverser("verifier_tout", {}, "rembourser-lot")).catch(() => {});
+          relire();
+        }) : null),
+      etat,
+      h("details", { open: douteux.length > 0 }, h("summary", { class: "petit" }, "Voir les " + lot.lignes.length + " clients"),
+        tableau("", [["Commande"], ["Client"], ["Numéro qui a payé"], ["Montant", true], ["Où il en est"], [""]],
+          lignes.map((l) => h("tr", { class: l.statut === "incertain" ? "en-alerte" : "" },
+            h("td", { class: "gras" }, lienCommande(l.commande, l.numero)),
+            h("td", {}, l.client || "—"),
+            h("td", {}, l.telephone + " · " + l.reseau.toUpperCase()),
+            h("td", { class: "nombre" }, UI.entier(l.montant)),
+            h("td", {}, UI.etiquette(...(ENVOIS[l.statut] || [l.statut, ""])),
+              l.reference ? h("div", { class: "tres-petit doux" }, l.reference) : null,
+              l.message ? h("div", { class: "tres-petit doux" }, l.message) : null),
+            h("td", {}, h("div", { class: "actions" },
+              l.statut === "echoue" ? petit("Réessayer", (b) => unSeul(l, b, "Réessayer")) : null,
+              ["a_envoyer", "echoue", "incertain"].includes(l.statut) ? petit("Déjà remboursé", (b) => trancher(l, true, b)) : null,
+              l.statut === "incertain" ? petit("Rien n'est parti", (b) => trancher(l, false, b)) : null,
+              ["a_envoyer", "echoue"].includes(l.statut) ? petit("Mettre de côté", (b) => exclure(l, true, b)) : null,
+              l.statut === "exclu" ? petit("Remettre", (b) => exclure(l, false, b)) : null)))))));
+  }
+
   /* ---------- Les remboursements ---------- */
 
   async function remboursements(zone, barre, params) {
@@ -274,6 +406,9 @@ const VueArgent = (() => {
         argent ? tuile(UI.fcfa(t.rendu_periode), "rendu sur la période") : null),
       filtres([["a_rembourser", "À rembourser"], ["en_retard", "En retard"], ["rembourse", "Remboursés"], ["tous", "Tout"]], filtre, aller),
       detail, boutiques);
+    const place = h("div", {});
+    zone.insertBefore(place, zone.children[1] || null);
+    await lots(place);
   }
 
   /* ---------- Les gestes faits dans BIZZOO Admin ---------- */
