@@ -215,6 +215,24 @@ titre("1. La fiche produit s'arrête au stock");
   await ctx.close();
 }
 
+titre("1 bis. (4.19.0) La limite par client");
+{
+  const { page, ctx, erreurs, produits } = await ouvrirClient();
+  produits.find((x) => x.id === "prod_cable").max_client = 2;
+  await page.evaluate(() => Catalogue.rafraichir());
+  await aller(page, "#/produit/prod_cable", 1500);
+  ok(/Limité à 2 par client/.test(await page.$eval("#p-limite", (e) => e.textContent).catch(() => "")),
+    "la fiche dit la limite");
+  await page.click("#p-plus"); await page.click("#p-plus");
+  ok(await affichee(page) === 2 && /Limité à 2 par client/.test(await toast(page)), "le « + » s'arrête à 2, et dit pourquoi");
+  await page.click("#p-ajouter"); await page.waitForTimeout(200);
+  await aller(page, "#/panier", 1200);
+  await page.click('[data-panier-action="plus"][data-produit="prod_cable"]');
+  ok(await quantiteAuPanier(page, "prod_cable") === 2, "au panier non plus, pas de troisième");
+  ok(!erreurs.length, "aucune erreur dans la page" + (erreurs.length ? " : " + erreurs[0] : ""));
+  await ctx.close();
+}
+
 titre("2. Le panier se ramène au stock du moment");
 {
   /* Rempli hier : depuis, deux souris sont parties et l'écran est épuisé. */
@@ -524,6 +542,45 @@ titre("6. Changer un chiffre : un appui, un envoi, sur le chiffre vu");
     "la liste se relit : la souris passe « En stock », 7");
   ok(await page.evaluate(() => document.querySelector("#feuille").hidden), "la feuille est refermée");
   ok(!erreurs.length, "aucune erreur dans la page" + (erreurs.length ? " : " + erreurs[0] : ""));
+  await ctx.close();
+}
+
+titre("6 bis. (4.19.0) Limite par client et vente arrêtée");
+{
+  const avec = () => CATALOGUE().map((x) => ({ ...x, max_client: null, en_pause: x.id === "prod_souris",
+    survente_le: x.id === "prod_souris" ? il(5) : null }));
+  const { page, ctx, erreurs, ecritures, produits } = await ouvrirAdmin({ catalogue: avec });
+  await ouvrirLigne(page, "prod_cable");
+  await page.fill("#limite-client", "0");
+  await page.click("#limite-enregistrer");
+  await page.waitForTimeout(200);
+  ok(!envoisStock(ecritures).length, "une limite de zéro ne part pas");
+  await page.fill("#limite-client", "1");
+  await page.click("#limite-enregistrer");
+  await page.waitForTimeout(1300);
+  let e = envoisStock(ecritures);
+  ok(e.length === 1 && e[0].corps.max_client === 1 && e[0].corps.stock === undefined, "la limite s'enregistre, sans toucher au stock");
+  await aller(page, "#/produit/prod_cable", 1300);
+  ok(/Limité à 1 par client/.test(await page.$eval("#p-limite", (x) => x.textContent).catch(() => "")), "la fiche la montre");
+  ok(!(await page.$("#p-survente")), "un produit en vente n'a pas l'avis d'arrêt");
+  await aller(page, "#/produit/prod_souris", 1300);
+  ok(/Vente arrêtée/.test(await page.$eval("#p-survente", (x) => x.textContent).catch(() => "")), "un produit survendu le dit en tête");
+  if (process.env.CAPTURE) await page.screenshot({ path: process.env.CAPTURE });
+  await page.click("#p-remettre");
+  await page.waitForTimeout(400);
+  await page.evaluate(() => [...document.querySelectorAll("button")].filter((b) => b.id !== "p-remettre" &&
+    b.textContent.trim() === "Remettre en vente" && b.offsetParent).pop().click());
+  await page.waitForTimeout(1300);
+  e = envoisStock(ecritures);
+  ok(e.length === 2 && e[1].corps.en_pause === false && produits.find((x) => x.id === "prod_souris").en_pause === false,
+    "« Remettre en vente », confirmé, lève l'arrêt");
+  ok(!erreurs.length, "aucune erreur dans la page" + (erreurs.length ? " : " + erreurs[0] : ""));
+  await ctx.close();
+}
+{
+  const { page, ctx } = await ouvrirAdmin();
+  await ouvrirLigne(page, "prod_cable");
+  ok(!(await page.$("#limite-client")), "une base d'avant : le champ ne s'affiche pas");
   await ctx.close();
 }
 

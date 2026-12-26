@@ -727,16 +727,25 @@ Deno.serve(sousOrigine(async (requete: Request): Promise<Response> => {
        fait pas payer ce qu'on ne pourra pas livrer, et on dit pourquoi —
        sinon le client reste devant un bouton qui ne mène nulle part. */
     let manquants = Array.isArray(commande["manquants"])
-      ? (commande["manquants"] as { nom?: string; reserve?: boolean }[]) : [];
+      ? (commande["manquants"] as { nom?: string; reserve?: boolean; limite?: number }[]) : [];
     /* (4.18.1) ON RÉSERVE LES PIÈCES AVANT DE FAIRE SONNER LE TÉLÉPHONE :
        sans cela, cent clients paient en même temps la dernière. */
     if (!manquants.length) {
       try {
-        const reste = await rpc("reserver_commande", { cible: commande["id"] });
+        const reste = await rpc("reserver_paiement", { cible: commande["id"] });
         if (Array.isArray(reste)) manquants = reste;
       } catch (_) {
         return repondre({ erreur: "BIZZOO est très demandé en ce moment. Réessayez dans un instant : rien n'a été débité." }, 503);
       }
+    }
+    /* (4.19.0) La limite par client : il en a déjà payé, ou en paie déjà. */
+    const limite = manquants.find((m) => Number(m.limite) > 0);
+    if (limite) {
+      return repondre({
+        erreur: "« " + (limite.nom || "Ce produit") + " » est limité à " + limite.limite +
+          " par client, et vous en avez déjà commandé. Rien n'a été débité.",
+        rupture: true, manquants,
+      }, 409);
     }
     if (manquants.length && manquants.every((m) => m.reserve === true)) {
       return repondre({

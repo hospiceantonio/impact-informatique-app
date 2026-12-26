@@ -193,7 +193,19 @@ const VueProduits = (() => {
           ? '<button type="button" class="btn btn-clair btn-danger-clair" id="stock-appro-retirer">' +
               UI.icone("fermer") + "Annuler l'approvisionnement</button>"
           : "") +
-      "</div>");
+      "</div>" +
+
+      /* ---- (4.19.0) Limite par client ---- */
+      (p.maxClient === undefined ? "" :
+        '<div class="champ" style="margin-top:20px">' +
+          '<label for="limite-client">Limite par client</label>' +
+          '<input id="limite-client" type="tel" inputmode="numeric" placeholder="Sans limite" value="' +
+            (p.maxClient || "") + '">' +
+          '<div class="aide">Pour une vente flash : 1 pièce par personne, par exemple. Le même compte ou le même ' +
+            "numéro ne peut pas en commander plus. Laissez vide pour ne pas limiter.</div>" +
+        "</div>" +
+        '<div class="btn-rangee"><button type="button" class="btn btn-clair" id="limite-enregistrer">' +
+          UI.icone("check") + "Enregistrer la limite</button></div>"));
 
     const champ = UI.$("#stock-valeur", corps);
     const lire = () => Math.max(0, Math.round(Number(String(champ.value).replace(/\D/g, "")) || 0));
@@ -210,7 +222,8 @@ const VueProduits = (() => {
       const boutons = UI.$$("button", corps);
       for (const b of boutons) b.disabled = true;
       try {
-        await Store.majDisponibilite(p.id, maj);
+        if (maj.limite !== undefined) await Store.limiterParClient(p.id, maj.limite);
+        else await Store.majDisponibilite(p.id, maj);
         UI.fermerFeuille();
         UI.toast(message, "ok");
         auTermine();
@@ -226,6 +239,17 @@ const VueProduits = (() => {
         for (const b of boutons) b.disabled = false;
       }
     };
+    const btnLimite = UI.$("#limite-enregistrer", corps);
+    if (btnLimite) {
+      btnLimite.onclick = () => {
+        const brut = UI.$("#limite-client", corps).value.trim();
+        if (brut && !/^[1-9]\d?$/.test(brut)) {
+          UI.toast("La limite va de 1 à 99 pièces par client.", "err");
+          return;
+        }
+        enregistrer({ limite: Number(brut) || 0 }, brut ? "Limité à " + brut + " par client" : "Limite par client retirée");
+      };
+    }
     UI.$("#stock-enregistrer", corps).onclick = () => {
       const stock = lire();
       enregistrer({ stock, surCommande: false, stockVu: vu },
@@ -1270,6 +1294,20 @@ const VueProduits = (() => {
 
     let html = "";
 
+    /* (4.19.0) La base a arrêté la vente : une commande a été payée alors
+       qu'il n'y avait plus assez de pièces. */
+    if (p.surventeLe) {
+      html += '<div class="carte" id="p-survente">' +
+        '<div class="carte-titre">' + UI.icone("alerte", "ic-sm") + " Vente arrêtée automatiquement</div>" +
+        '<p class="aide" style="margin:0 0 12px">Le ' + Utils.echapper(Utils.fmtDateHeure(p.surventeLe)) +
+          ", une commande a été payée alors qu'il n'y avait plus assez de pièces. Personne ne peut plus commander " +
+          "ce produit. Servez ou remboursez les clients concernés, corrigez le stock, puis remettez-le en vente.</p>" +
+        (peutModifier
+          ? '<button type="button" class="btn" id="p-remettre">' + UI.icone("check") + "Remettre en vente</button>"
+          : "") +
+      "</div>";
+    }
+
     if (photos.length) {
       html += '<div class="photos-bande">' +
         photos.map((photo, i) =>
@@ -1285,6 +1323,7 @@ const VueProduits = (() => {
       '<div class="carte">' +
         '<div class="fiche-badges">' + UI.badgesProduit(p) + "</div>" +
         '<h2 class="fiche-nom">' + Utils.echapper(p.nom) + "</h2>" +
+        (p.maxClient ? '<div class="aide" id="p-limite">Limité à ' + p.maxClient + " par client</div>" : "") +
         '<div class="prix prix-grand">' +
           '<span class="prix-actuel">' + Utils.echapper(Utils.fmtMontant(p.prix, devise)) + "</span>" +
           (remise !== null ? '<s class="prix-ancien">' + Utils.echapper(Utils.fmtMontant(p.ancienPrix, devise)) + "</s>" : "") +
@@ -1423,6 +1462,26 @@ const VueProduits = (() => {
     const serie = photos.map((photo) => ({ src: photo.apercu }));
     for (const img of UI.$$("[data-photo]", vue)) {
       img.addEventListener("click", () => UI.ouvrirVisionneuse(serie, Number(img.dataset.photo)));
+    }
+
+    const btnRemettre = UI.$("#p-remettre");
+    if (btnRemettre) {
+      btnRemettre.onclick = async () => {
+        const ok = await UI.confirmer({
+          titre: "Remettre « " + p.nom + " » en vente ?",
+          texte: "Stock actuel : " + p.stock + ". Vérifiez que ce chiffre est juste avant de continuer.",
+          bouton: "Remettre en vente" });
+        if (!ok) return;
+        btnRemettre.disabled = true;
+        try {
+          await Store.remettreEnVente(p.id);
+          UI.toast("Produit remis en vente", "ok");
+          detail(vue, p.id);
+        } catch (err) {
+          btnRemettre.disabled = false;
+          UI.toast(err.message, "err");
+        }
+      };
     }
 
     const btnMasquer = UI.$("#p-masquer");

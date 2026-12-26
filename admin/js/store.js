@@ -379,6 +379,10 @@ const Store = (() => {
       accompagnements: l.accompagnements === undefined ? undefined : accompagnementsDe(l.accompagnements),
       approLe: l.appro_le || "",
       flashFin: l.flash_fin ? Date.parse(l.flash_fin) || null : null,
+      /* (4.19.0) La limite par client, et l'arrêt après une survente. Une
+         base d'avant n'a pas les colonnes : undefined, rien ne s'affiche. */
+      maxClient: l.max_client === undefined ? undefined : (Number(l.max_client) || 0),
+      surventeLe: l.survente_le || "",
       enAvant: !!l.en_avant,
       ordreAvant: l.ordre_avant || 0,
       /* Masqué aux clients (3.59.0), par qui, depuis quand. */
@@ -1893,6 +1897,15 @@ const Store = (() => {
           if (actuelle) {
             ligne = { ...ligne, stock: actuelle.stock, disponible: actuelle.disponible,
               sur_commande: actuelle.sur_commande, appro_le: actuelle.appro_le };
+          }
+        }
+        /* (4.19.0) Défaire une retouche ne remet jamais en vente un produit
+           que la base a arrêté, et ne touche pas à sa limite par client. */
+        if (cible.table === "produits") {
+          const actuelle = await ligneBrute("produits", cible.id);
+          if (actuelle && actuelle.max_client !== undefined) {
+            ligne = { ...ligne, en_pause: actuelle.en_pause, en_pause_le: actuelle.en_pause_le,
+              max_client: actuelle.max_client };
           }
         }
         await Supabase.requete("POST", cible.table + "?on_conflict=id", ligne,
@@ -3602,6 +3615,27 @@ const Store = (() => {
     return !!cacher;
   }
 
+  /** (4.19.0) Tant de pièces au plus par client ; 0 retire la limite. */
+  async function limiterParClient(id, nombre) {
+    const n = Math.round(Number(nombre) || 0);
+    if (n < 0 || n > 99) throw new Error("La limite va de 1 à 99 pièces par client.");
+    const avant = await ligneBrute("produits", id);
+    const ecrites = await Supabase.requete("PATCH", "produits?id=eq." + encodeURIComponent(id),
+      { max_client: n || null, modifie_le: new Date().toISOString() });
+    if (Array.isArray(ecrites) && !ecrites.length) throw new Error("La limite n'a pas été enregistrée.");
+    journaliser("produit", "modification", (n ? "Limité à " + n + " par client : " : "Limite par client retirée : ") +
+      ((avant && avant.nom) || id), id);
+    return n;
+  }
+
+  /** (4.19.0) Lever l'arrêt posé par la base après une commande payée en trop. */
+  async function remettreEnVente(id) {
+    const ecrites = await Supabase.requete("PATCH", "produits?id=eq." + encodeURIComponent(id),
+      { en_pause: false, en_pause_le: null, modifie_le: new Date().toISOString() });
+    if (Array.isArray(ecrites) && !ecrites.length) throw new Error("Le produit n'a pas été remis en vente.");
+    journaliser("produit", "modification", "Remis en vente après un arrêt automatique", id);
+  }
+
   async function lireProduit(id) {
     const lignes = await lignesProduits("id=eq." + encodeURIComponent(id));
     return lignes && lignes.length ? produitDepuisLigne(lignes[0]) : null;
@@ -4484,7 +4518,7 @@ const Store = (() => {
     listerCategories, lireCategorie, sauverCategorie, supprimerCategorie, deplacerCategorie,
     sousCategoriesDuSecteur, produitsClasses, apercuSecteur, changerSecteur,
     listerPrefixes, reglerPrefixe,
-    listerProduits, lireProduit, masquerProduit, produitsDeCategorie, chercherProduits, prochaineReference,
+    listerProduits, lireProduit, masquerProduit, limiterParClient, remettreEnVente, produitsDeCategorie, chercherProduits, prochaineReference,
     sauverProduit, supprimerProduit, photosDeProduit,
     listerSlides, sauverSlide, supprimerSlide, deplacerSlide,
     listerDemandes, approuverDemande, refuserDemande, retirerDemande,
