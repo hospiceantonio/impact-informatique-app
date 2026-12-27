@@ -8959,3 +8959,5 @@ Bancs : `tools/eprouver-remboursement.sh`, `tools/banc-remboursement-groupe.mjs`
 Bancs : `tools/banc-stock.mjs`, `tools/eprouver-paiement.sh`. À appliquer : le SQL, puis la fonction `feexpay`, puis le site.
 
 **4.19.1** — `repondre_reclamation` : la réponse d'un superadministrateur sort aussi la réclamation de « Sans réponse » (`supabase/sav.sql`). Rien à déposer sur le site.
+
+**4.20.0** — Un client qui réécrit après une réponse remet sa réclamation dans « Sans réponse », en tête, avec « Le client a répondu ». Il garde son recours (`recours_possible` regarde `repondu_le`). BIZZOO Admin charge tous les fils, plus seulement les 40 premiers. À appliquer : `supabase/sav.sql` et `rh_sav_ouvertes` (`supabase/personnel-qualite.sql`), puis le site.

@@ -162,7 +162,7 @@ const VueSAV = (() => {
         '<div class="sav-entete">' + badge(r) +
           '<span class="sav-quand">Ouverte le ' +
             Utils.echapper(Utils.fmtDateHeure(r.creeLe)) + "</span></div>" +
-        (r.etat === "ouverte"
+        (r.etat === "ouverte" && !recours
           ? '<p class="aide" style="margin:10px 0 0">La boutique a 48 heures pour vous ' +
             "répondre. Passé ce délai, vous pourrez demander à BIZZOO de trancher.</p>"
           : "") +

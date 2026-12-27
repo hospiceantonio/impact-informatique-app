@@ -11178,6 +11178,8 @@ begin
      rien à contester — d'où « repondu_le », et non un simple état. */
   update public.reclamations
      set etat = case when role <> 'client' and etat = 'ouverte' then 'repondue'
+                     -- (4.20.0) Le client réécrit : on lui doit de nouveau une réponse.
+                     when role = 'client' and etat = 'repondue' then 'ouverte'
                      else etat end,
          repondu_le = case when role <> 'client' and repondu_le is null
                            then now() else repondu_le end,
@@ -11207,7 +11209,10 @@ language sql stable security definer set search_path = public as $$
      where r.id = cible
        and r.client_id = auth.uid()
        and (r.etat = 'repondue'
-            or (r.etat = 'ouverte' and r.cree_le < now() - public.delai_sav())));
+            -- (4.20.0) « repondu_le » : on lui a déjà répondu une fois, il
+            -- garde son recours même si sa relance a rouvert la réclamation.
+            or (r.etat = 'ouverte' and (r.repondu_le is not null
+                                        or r.cree_le < now() - public.delai_sav()))));
 $$;
 revoke all on function public.recours_possible(text) from public, anon, authenticated;
 grant execute on function public.recours_possible(text) to authenticated;
@@ -21975,7 +21980,8 @@ language sql stable security definer set search_path = public as $$
   )
   select c.id, c.col, case c.col
       when 'bizzoo' then coalesce(c.escalade_le, c.maj_le)
-      when 'boutique' then case when c.etat = 'ouverte' then c.cree_le else c.dernier_client end
+      when 'boutique' then case when c.etat = 'ouverte' and c.derniere_reponse is null then c.cree_le
+                                else coalesce(c.dernier_client, c.cree_le) end
       else coalesce(c.derniere_reponse, c.repondu_le, c.maj_le) end
     from c;
 $$;

@@ -2442,6 +2442,24 @@ const Store = (() => {
     }));
   }
 
+  /** Tous les fils d'un coup, rangés par réclamation. */
+  async function filsReclamations(ids) {
+    const fils = new Map(ids.map((id) => [id, []]));
+    const paquets = [];
+    for (let i = 0; i < ids.length; i += 25) paquets.push(ids.slice(i, i + 25));
+    const lots = await Promise.all(paquets.map((p) => Supabase.requete("GET",
+      "reclamation_messages?select=id,reclamation_id,auteur_role,auteur_nom,texte,cree_le" +
+      "&reclamation_id=in.(" + p.map(encodeURIComponent).join(",") + ")&order=cree_le.asc",
+      undefined, { avecSession: true })));
+    for (const m of lots.flat()) {
+      if (m && fils.has(m.reclamation_id)) fils.get(m.reclamation_id).push({
+        id: m.id, role: m.auteur_role || "client", nom: m.auteur_nom || "",
+        texte: m.texte || "", quand: versMs(m.cree_le),
+      });
+    }
+    return fils;
+  }
+
   async function repondreReclamation(id, texte) {
     await Supabase.rpcLecture("repondre_reclamation", { cible: id, message: texte || "" });
     journaliser("boutique", "sav", "Réponse à une réclamation client", id);
@@ -4535,7 +4553,7 @@ const Store = (() => {
     traiterSignalementAvis, bloquerAuteurAvis,
     listerSignalementsProduits, traiterSignalementProduit,
     repondreAvis, masquerAvis,
-    SUJETS_SAV, listerReclamations, messagesReclamation,
+    SUJETS_SAV, listerReclamations, messagesReclamation, filsReclamations,
     repondreReclamation, trancherReclamation,
     listerCommandes, commandesEnAttente, avancerLigne, confirmerPaiement,
     statutCommande,
