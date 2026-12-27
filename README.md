@@ -8957,3 +8957,5 @@ Bancs : `tools/eprouver-remboursement.sh`, `tools/banc-remboursement-groupe.mjs`
 - Un paiement déjà fait s'écrit toujours : ni l'un ni l'autre ne le refuse.
 
 Bancs : `tools/banc-stock.mjs`, `tools/eprouver-paiement.sh`. À appliquer : le SQL, puis la fonction `feexpay`, puis le site.
+
+**4.19.1** — `repondre_reclamation` : la réponse d'un superadministrateur sort aussi la réclamation de « Sans réponse » (`supabase/sav.sql`). Rien à déposer sur le site.

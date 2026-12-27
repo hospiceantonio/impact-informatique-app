@@ -11171,13 +11171,15 @@ begin
   values ('msg_' || replace(gen_random_uuid()::text, '-', ''),
           r.id, role, left(nom, 80), left(trim(message), 2000));
 
-  /* La première réponse de la boutique ouvre la porte du recours : à
+  /* (4.19.1) BIZZOO qui répond compte aussi : la réclamation restait
+     « sans réponse » alors que le client en avait une.
+     La première réponse de la boutique ouvre la porte du recours : à
      partir de là, le client peut ne pas être d'accord. Avant, il n'a
      rien à contester — d'où « repondu_le », et non un simple état. */
   update public.reclamations
-     set etat = case when role = 'boutique' and etat = 'ouverte' then 'repondue'
+     set etat = case when role <> 'client' and etat = 'ouverte' then 'repondue'
                      else etat end,
-         repondu_le = case when role = 'boutique' and repondu_le is null
+         repondu_le = case when role <> 'client' and repondu_le is null
                            then now() else repondu_le end,
          maj_le = now()
    where id = r.id;

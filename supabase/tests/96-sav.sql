@@ -327,3 +327,24 @@ select essai.verifie((select count(*) from public.reclamations) >= 3,
   'l''enseigne voit tout : c''est elle le recours');
 reset role;
 select essai.personne();
+
+-- ---------------------------------------------------------
+select essai.titre('BIZZOO répond à la place d''une boutique muette (4.19.1)');
+-- ---------------------------------------------------------
+-- 49 réclamations restaient « sans réponse » même quand BIZZOO répondait.
+insert into public.reclamations (id, client_id, commande_id, boutique_id, sujet)
+select 'rec_4191', client_id, commande_id, boutique_id, 'autre' from public.reclamations where id = :'sav';
+select essai.devenir(:AWA::uuid);
+set role authenticated;
+select essai.egal(public.repondre_reclamation('rec_4191', 'Toujours rien'), 'client', 'le client relance');
+reset role;
+select essai.egal((select etat from public.reclamations where id = 'rec_4191'), 'ouverte',
+  'la relance du client ne compte pas comme une réponse');
+select essai.devenir(:ENSEIGNE::uuid);
+set role authenticated;
+select essai.egal(public.repondre_reclamation('rec_4191', 'Vous êtes remboursé.'), 'enseigne', 'BIZZOO répond');
+reset role;
+select essai.personne();
+select essai.verifie((select etat = 'repondue' and repondu_le is not null from public.reclamations where id = 'rec_4191'),
+  'et la réclamation n''est plus « sans réponse »');
+delete from public.reclamations where id = 'rec_4191';
