@@ -427,13 +427,17 @@ begin
   values ('msg_' || replace(gen_random_uuid()::text, '-', ''),
           r.id, role, left(nom, 80), left(trim(message), 2000));
 
-  /* La première réponse de la boutique ouvre la porte du recours : à
+  /* (4.19.1) BIZZOO qui répond compte aussi : la réclamation restait
+     « sans réponse » alors que le client en avait une.
+     La première réponse de la boutique ouvre la porte du recours : à
      partir de là, le client peut ne pas être d'accord. Avant, il n'a
      rien à contester — d'où « repondu_le », et non un simple état. */
   update public.reclamations
-     set etat = case when role = 'boutique' and etat = 'ouverte' then 'repondue'
+     set etat = case when role <> 'client' and etat = 'ouverte' then 'repondue'
+                     -- (4.20.0) Le client réécrit : on lui doit de nouveau une réponse.
+                     when role = 'client' and etat = 'repondue' then 'ouverte'
                      else etat end,
-         repondu_le = case when role = 'boutique' and repondu_le is null
+         repondu_le = case when role <> 'client' and repondu_le is null
                            then now() else repondu_le end,
          maj_le = now()
    where id = r.id;
@@ -463,7 +467,10 @@ language sql stable security definer set search_path = public as $$
      where r.id = cible
        and r.client_id = auth.uid()
        and (r.etat = 'repondue'
-            or (r.etat = 'ouverte' and r.cree_le < now() - public.delai_sav())));
+            -- (4.20.0) « repondu_le » : on lui a déjà répondu une fois, il
+            -- garde son recours même si sa relance a rouvert la réclamation.
+            or (r.etat = 'ouverte' and (r.repondu_le is not null
+                                        or r.cree_le < now() - public.delai_sav()))));
 $$;
 revoke all on function public.recours_possible(text) from public, anon, authenticated;
 grant execute on function public.recours_possible(text) to authenticated;

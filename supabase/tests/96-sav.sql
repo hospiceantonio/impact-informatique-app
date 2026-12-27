@@ -327,3 +327,54 @@ select essai.verifie((select count(*) from public.reclamations) >= 3,
   'l''enseigne voit tout : c''est elle le recours');
 reset role;
 select essai.personne();
+
+-- ---------------------------------------------------------
+select essai.titre('BIZZOO répond à la place d''une boutique muette (4.19.1)');
+-- ---------------------------------------------------------
+-- 49 réclamations restaient « sans réponse » même quand BIZZOO répondait.
+insert into public.reclamations (id, client_id, commande_id, boutique_id, sujet)
+select 'rec_4191', client_id, commande_id, boutique_id, 'autre' from public.reclamations where id = :'sav';
+select essai.devenir(:AWA::uuid);
+set role authenticated;
+select essai.egal(public.repondre_reclamation('rec_4191', 'Toujours rien'), 'client', 'le client relance');
+reset role;
+select essai.egal((select etat from public.reclamations where id = 'rec_4191'), 'ouverte',
+  'la relance du client ne compte pas comme une réponse');
+select essai.devenir(:ENSEIGNE::uuid);
+set role authenticated;
+select essai.egal(public.repondre_reclamation('rec_4191', 'Vous êtes remboursé.'), 'enseigne', 'BIZZOO répond');
+reset role;
+select essai.personne();
+select essai.verifie((select etat = 'repondue' and repondu_le is not null from public.reclamations where id = 'rec_4191'),
+  'et la réclamation n''est plus « sans réponse »');
+
+-- (4.20.0) Le client réécrit : la réclamation remonte.
+select essai.devenir(:AWA::uuid);
+set role authenticated;
+select essai.egal(public.recours_possible('rec_4191'), true, 'répondue : le recours est ouvert');
+select essai.egal(public.repondre_reclamation('rec_4191', 'Je n''ai rien reçu'), 'client', 'le client réécrit');
+select essai.egal(public.recours_possible('rec_4191'), true, 'et il garde son recours');
+reset role;
+select essai.personne();
+select essai.verifie((select etat = 'ouverte' and repondu_le is not null from public.reclamations where id = 'rec_4191'),
+  'la réclamation est de nouveau « sans réponse »');
+select essai.egal((select colonne from public.rh_sav_ouvertes() where reclamation_id = 'rec_4191'), 'boutique',
+  'BIZZOO Personnel la range chez la boutique');
+update public.reclamation_messages set cree_le = now() - interval '5 hours'
+ where reclamation_id = 'rec_4191' and auteur_role <> 'client';
+update public.reclamation_messages set cree_le = now() - interval '2 hours'
+ where reclamation_id = 'rec_4191' and texte = 'Je n''ai rien reçu';
+update public.reclamation_messages set cree_le = now() - interval '9 hours'
+ where reclamation_id = 'rec_4191' and texte = 'Toujours rien';
+update public.reclamations set cree_le = now() - interval '10 hours' where id = 'rec_4191';
+select essai.verifie((select abs(extract(epoch from (now() - interval '2 hours' - depuis_le))) < 60 from public.rh_sav_ouvertes() where reclamation_id = 'rec_4191'),
+  'et compte l''attente depuis sa relance, pas depuis l''ouverture');
+update public.reclamations set etat = 'escaladee' where id = 'rec_4191';
+select essai.devenir(:AWA::uuid);
+set role authenticated;
+select public.repondre_reclamation('rec_4191', 'Merci de trancher');
+reset role;
+select essai.personne();
+select essai.egal((select etat from public.reclamations where id = 'rec_4191'), 'escaladee',
+  'un recours reste un recours');
+delete from public.reclamations where id = 'rec_4191';

@@ -536,7 +536,8 @@ language sql stable security definer set search_path = public as $$
   )
   select c.id, c.col, case c.col
       when 'bizzoo' then coalesce(c.escalade_le, c.maj_le)
-      when 'boutique' then case when c.etat = 'ouverte' then c.cree_le else c.dernier_client end
+      when 'boutique' then case when c.etat = 'ouverte' and c.derniere_reponse is null then c.cree_le
+                                else coalesce(c.dernier_client, c.cree_le) end
       else coalesce(c.derniere_reponse, c.repondu_le, c.maj_le) end
     from c;
 $$;

@@ -50,7 +50,10 @@ const VueSAV = (() => {
   }
 
   function htmlReclamation(r, messages, peutTrancher) {
-    const etat = ETATS[r.etat] || ETATS.ouverte;
+    /* (4.20.0) On lui avait répondu, il a réécrit : la base l'a rouverte. */
+    const etat = r.etat === "ouverte" && r.reponduLe
+      ? { nom: "Le client a répondu", classe: "sav-a-repondre" }
+      : ETATS[r.etat] || ETATS.ouverte;
     const close = r.etat === "resolue" || r.etat === "tranchee";
     /* Une réclamation ouverte depuis plus de 48 h, c'est un client qui
        peut déjà appeler BIZZOO. Le dire ici, c'est laisser une chance
@@ -120,17 +123,17 @@ const VueSAV = (() => {
 
     /* Les fils, tous d'un coup : une réclamation sans son fil ne se lit
        pas, et faire attendre un clic par dossier découragerait d'ouvrir. */
-    const fils = new Map();
-    await Promise.all(liste.slice(0, 40).map(async (r) => {
-      try { fils.set(r.id, await Store.messagesReclamation(r.id)); }
-      catch (_) { fils.set(r.id, []); }
-    }));
+    let fils = new Map();
+    try { fils = await Store.filsReclamations(liste.map((r) => r.id)); }
+    catch (_) { /* on affichera les dossiers sans leur fil */ }
 
     /* L'ordre dit quoi faire : ce qui est remonté à BIZZOO d'abord —
        un client attend déjà depuis deux tours — puis ce qui n'a pas
        de réponse, puis le reste. */
     const recours = liste.filter((r) => r.etat === "escaladee");
-    const aRepondre = liste.filter((r) => r.etat === "ouverte");
+    /* Le client qui a réécrit passe devant : il attend pour la deuxième fois. */
+    const aRepondre = liste.filter((r) => r.etat === "ouverte")
+      .sort((a, b) => (b.reponduLe ? 1 : 0) - (a.reponduLe ? 1 : 0) || a.majLe - b.majLe);
     const suite = liste.filter((r) => !["escaladee", "ouverte"].includes(r.etat));
 
     const section = (titre, lot) => lot.length
