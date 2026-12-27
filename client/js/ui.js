@@ -923,7 +923,8 @@ const UI = (() => {
     if (!r.ajoute) {
       /* Le stock compte ce qui est déjà dans le panier : la base
          refuserait la commande au moment de payer. */
-      toast(r.plafond > 0
+      toast(Panier.limiteParClient(Catalogue.produit(p.id)) ? "Limité à " + r.plafond + " par client"
+        : r.plafond > 0
         ? "Vous avez déjà les " + r.plafond + " pièce" + (r.plafond > 1 ? "s" : "") + " en stock dans votre panier"
         : "Ce produit n'est plus en stock", "err");
       return;

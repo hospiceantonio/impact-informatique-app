@@ -151,9 +151,14 @@ const Panier = (() => {
   function plafond(produit) {
     if (!produit) return 0;
     const statut = Catalogue.statut(produit);
-    if (statut === "commande" || statut === "approvisionnement") return MAX_QUANTITE;
-    return Math.max(0, Math.min(MAX_QUANTITE, Math.floor(Number(produit.stock) || 0)));
+    const max = Number(produit.maxClient) > 0 ? Math.min(MAX_QUANTITE, produit.maxClient) : MAX_QUANTITE;
+    if (statut === "commande" || statut === "approvisionnement") return max;
+    return Math.max(0, Math.min(max, Math.floor(Number(produit.stock) || 0)));
   }
+
+  /** (4.19.0) C'est la limite par client qui arrête, pas le stock. */
+  const limiteParClient = (produit) => !!produit && Number(produit.maxClient) > 0 &&
+    plafond(produit) === Number(produit.maxClient);
 
   /* CE QUE LE STOCK A RETIRÉ DU PANIER, gardé jusqu'à ce que le client
      y touche. Une quantité qui baisse en silence ressemble à une erreur ;
@@ -316,7 +321,7 @@ const Panier = (() => {
 
   return {
     MAX_ARTICLES, MAX_QUANTITE,
-    plafond, ajusterAuStock, ramenees: lesRamenees, enRupture,
+    plafond, limiteParClient, ajusterAuStock, ramenees: lesRamenees, enRupture,
     lignes, vide, nombre, contient, quantiteDe, total, devise,
     monnaiesMelangees, parBoutique, articles,
     ajouter, regler, retirer, vider,

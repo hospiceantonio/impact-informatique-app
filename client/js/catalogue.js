@@ -527,6 +527,8 @@ const Catalogue = (() => {
           nbAvis: Number(p.nb_avis) || 0,
           /* (3.80.0) Mis « Non disponible » par son vendeur : visible, pas commandable. */
           enPause: p.en_pause === true,
+          /* (4.19.0) Tant de pièces au plus par client ; 0 = sans limite. */
+          maxClient: Math.max(0, Math.floor(Number(p.max_client) || 0)),
           /* (3.80.0) « 1 Poulet + 2 Riz » : ce qui peut l'accompagner. */
           accompagnements: (Array.isArray(p.accompagnements) ? p.accompagnements : [])
             .map((a) => ({ id: String((a && a.id) || ""), nom: String((a && a.nom) || ""),

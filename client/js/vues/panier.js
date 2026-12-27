@@ -209,7 +209,7 @@ const VuePanier = (() => {
                 " pour passer la commande. "
               : "") +
             ramenees.map((r) =>
-              "« " + Utils.echapper(r.produit.nom) + " » : il n'en reste que " + r.apres +
+              "« " + Utils.echapper(r.produit.nom) + " » : " + (Panier.limiteParClient(r.produit) ? "limité à " + r.apres + " par client" : "il n'en reste que " + r.apres) +
               ", la quantité est ramenée à " + r.apres + ".").join(" ") +
           "</div>" +
         "</div>";
@@ -329,7 +329,9 @@ const VuePanier = (() => {
           /* Pas plus que le stock — ni que 99, pour un produit qu'on
              fait venir. */
           const max = Panier.plafond(Catalogue.produit(id.split("~")[0]));
-          UI.toast(max >= Panier.MAX_QUANTITE
+          UI.toast(Panier.limiteParClient(Catalogue.produit(id.split("~")[0]))
+            ? "Limité à " + max + " par client"
+            : max >= Panier.MAX_QUANTITE
             ? Panier.MAX_QUANTITE + " articles au maximum pour un même produit"
             : max === 0 ? "Ce produit est en rupture : retirez-le pour commander"
             : "Plus que " + max + " en stock", "err");
@@ -426,7 +428,8 @@ const VuePanier = (() => {
           "En rupture — retirez-le pour commander</div>"
       : max < Panier.MAX_QUANTITE && l.quantite >= max
         ? '<div class="pa-ligne-stock">' + UI.icone("alerte", "ic-sm") +
-            (max > 1 ? "Les " + max + " dernières pièces" : "La dernière pièce") + "</div>"
+            (Panier.limiteParClient(p) ? "Limité à " + max + " par client"
+              : max > 1 ? "Les " + max + " dernières pièces" : "La dernière pièce") + "</div>"
         : "";
     /* (3.79.0) Sa boutique (ou son vendeur) est fermée : la ligne reste,
        grisée, avec l'heure de réouverture. */
@@ -1476,7 +1479,7 @@ const VuePanier = (() => {
          l'écran de commande se redessinait d'abord et ramenait le
          panier sans rien dire, puis « Catalogue mis à jour » recouvrait
          le refus — le client ne savait plus pourquoi il était là. */
-      if (/en stock pour|n'est plus disponible/.test(err.message || "")) {
+      if (/en stock pour|n'est plus disponible|limité à \d+ par client/.test(err.message || "")) {
         try { await Catalogue.rafraichir({ silencieux: true }); } catch (_) { /* on garde ce qu'on a */ }
         location.hash = "#/panier";
       }

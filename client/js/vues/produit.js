@@ -147,6 +147,10 @@ const VueProduit = (() => {
     const reste = () => Math.max(0, plafond - Panier.quantiteDe(p.id));
     const direLeStock = () => {
       const dedans = Panier.quantiteDe(p.id);
+      if (Panier.limiteParClient(p)) {
+        UI.toast("Limité à " + plafond + " par client", "err");
+        return;
+      }
       UI.toast(dedans >= plafond
         ? "Vous avez déjà les " + plafond + " pièce" + (plafond > 1 ? "s" : "") +
           " en stock dans votre panier"
@@ -414,6 +418,11 @@ const VueProduit = (() => {
         (etat === "disponible" && p.stock <= STOCK_BAS
           ? '<div class="stock-bas" id="p-stock-bas">' + UI.icone("alerte", "ic-sm") +
             " Plus que " + p.stock + " en stock</div>"
+          : "") +
+        /* (4.19.0) Une vente limitée se dit avant le panier. */
+        (p.maxClient > 0
+          ? '<div class="stock-bas" id="p-limite">' + UI.icone("compte", "ic-sm") +
+            " Limité à " + p.maxClient + " par client</div>"
           : "") +
         /* Déjà dans le panier : on le dit, pour qu'il ne l'ajoute pas
            deux fois par mégarde. Le bloc est posé caché et se montre

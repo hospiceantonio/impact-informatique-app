@@ -128,7 +128,7 @@ function rpcFaux(nom, p) {
     c.etat = "annulee";
     return { ok: true, numero: c.numero };
   }
-  if (nom === "reserver_commande") {
+  if (nom === "reserver_paiement") {
     if (monde.reserveEnPanne) throw new Error("base débordée");
     monde.reserves = (monde.reserves || 0) + 1;
     return monde.reserveManque || [];
@@ -537,6 +537,11 @@ decor(); monde.reserveManque = [{ produit_id: "p1", nom: "Ticket", demande: 1, r
 const prise = await appeler(paiement, PAYER);
 egal(prise.statut, 409, "un autre client paie la dernière : refusé");
 verifie(/en train de payer/.test(prise.donnees.erreur || "") && !/Rupture/.test(prise.donnees.erreur || ""), "et on le dit : réessayer dans dix minutes");
+egal(monde.feexAppels.length, 0, "aucun téléphone ne sonne");
+decor(); monde.reserveManque = [{ produit_id: "p1", nom: "Ticket", demande: 1, reste: 0, reserve: false, limite: 1, deja: 1 }];
+const limitee = await appeler(paiement, PAYER);
+egal(limitee.statut, 409, "(4.19.0) la limite par client est atteinte : refusé");
+verifie(/limité à 1 par client/.test(limitee.donnees.erreur || "") && !/Rupture/.test(limitee.donnees.erreur || ""), "et on dit la limite, pas une rupture");
 egal(monde.feexAppels.length, 0, "aucun téléphone ne sonne");
 monde.reserveManque = null; monde.reserveEnPanne = true; decor(); 
 egal((await appeler(paiement, PAYER)).statut, 503, "la réserve n'a pas répondu : on n'encaisse pas à l'aveugle");

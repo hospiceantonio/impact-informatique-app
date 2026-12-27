@@ -265,6 +265,17 @@ monde.reponseEnvoi = () => ({ statut: 408, corps: { message: "timeout" } });
 await appeler(porteLot, ENVOYER, GESTIONNAIRE);
 egal(monde.retraits.get("r1").statut, "incertain", "408 : un délai, pas un refus");
 
+titre("FeexPay a fermé ses envois (4.18.4)");
+decor();
+monde.reponseEnvoi = () => ({ statut: 503, corps: { statusCode: 503, message: "Payouts are temporarily disabled. Please try again later.", code: "PAYOUTS_DISABLED" } });
+rep = await appeler(porteLot, ENVOYER, GESTIONNAIRE);
+egal(monde.retraits.get("r1").statut, "a_envoyer", "rien n'est parti : le client reste à rembourser");
+verifie(/désactivé les envois/.test(rep.donnees.erreur || ""), "et l'écran le dit clairement");
+decor();
+monde.reponseEnvoi = () => ({ statut: 503, corps: { statusCode: 503, message: "Service Unavailable" } });
+await appeler(porteLot, ENVOYER, GESTIONNAIRE);
+egal(monde.retraits.get("r1").statut, "incertain", "un autre 503 reste incertain");
+
 dire("");
 dire(echecs ? rouge(echecs + " échec(s)") : vert("Le remboursement groupé tient."));
 process.exit(echecs ? 1 : 0);
